@@ -8,6 +8,7 @@ CONFIG_FILE can change `labels` and `max_concurrent` for single repos.
 import fnmatch
 import os
 import platform
+import re
 from dataclasses import dataclass, field
 
 from . import miniyaml
@@ -67,6 +68,16 @@ class Config:
     webui_port: int = 0  # 0 = no web UI
     webui_addr: str = "0.0.0.0"
     webui_log_lines: int = 2000
+    # RUNNER_ISOLATION=container (launcher.py): one container per runner.
+    runner_isolation: str = "process"
+    runner_image: str = ""
+    job_docker: str = "none"  # none, or host: the host's Docker socket in every job container
+    job_docker_socket: str = "/var/run/docker.sock"
+    job_docker_gid: str = ""
+    job_toolcache_volume: str = ""
+    job_cpus: str = ""
+    job_memory: str = ""
+    job_network: str = "bridge"
     from_env: set = field(default_factory=set)  # settings given in the environment (not defaults), for the web UI
 
     @property
@@ -132,7 +143,31 @@ SETTINGS = (
     "WEBUI_PORT",
     "WEBUI_ADDR",
     "WEBUI_LOG_LINES",
+    "RUNNER_ISOLATION",
+    "RUNNER_IMAGE",
+    "JOB_DOCKER",
+    "JOB_DOCKER_SOCKET",
+    "JOB_DOCKER_GID",
+    "JOB_TOOLCACHE_VOLUME",
+    "JOB_CPUS",
+    "JOB_MEMORY",
+    "JOB_NETWORK",
+    "DOCKER_HOST",
 )
+# Settings that only apply to RUNNER_ISOLATION=container.
+CONTAINER_SETTINGS = (
+    "RUNNER_IMAGE",
+    "JOB_DOCKER",
+    "JOB_DOCKER_SOCKET",
+    "JOB_DOCKER_GID",
+    "JOB_TOOLCACHE_VOLUME",
+    "JOB_CPUS",
+    "JOB_MEMORY",
+    "JOB_NETWORK",
+)
+IMAGE_REPOSITORY = "ghcr.io/sebiweise/solo-runner"
+# The dispatcher's own socket, if it has one: JOB_DOCKER_GID's default.
+LOCAL_DOCKER_SOCKET = "/var/run/docker.sock"
 
 
 def _secret(env, name: str) -> str:
@@ -299,8 +334,65 @@ def load(env=None) -> Config:
     config.webui_log_lines = _int(env, "WEBUI_LOG_LINES", 2000, 100)
     if config.webui_log_lines > 100000:
         raise ConfigError(f"WEBUI_LOG_LINES must be at most 100000, got {config.webui_log_lines}")
+    _load_isolation(env, config)
     config.api_url = env.get("GITHUB_API_URL", config.api_url).rstrip("/")
     config.config_file = env.get("CONFIG_FILE", "").strip()
     if config.config_file:
         config.repo_settings = load_config_file(config.config_file)
     return config
+
+
+def _socket_gid(path: str) -> str:
+    try:
+        return str(os.stat(path).st_gid)
+    except OSError:
+        return ""
+
+
+def _load_isolation(env, config: Config) -> None:
+    config.runner_isolation = env.get("RUNNER_ISOLATION", "").strip().lower() or "process"
+    if config.runner_isolation not in ("process", "container"):
+        raise ConfigError(f"RUNNER_ISOLATION must be process or container, got {config.runner_isolation!r}")
+    given = [name for name in CONTAINER_SETTINGS if env.get(name, "").strip()]
+    if config.runner_isolation == "process":
+        if given:
+            raise ConfigError(f"{', '.join(given)} only apply with RUNNER_ISOLATION=container")
+        return
+
+    # The runner containers come from the dispatcher's own release unless told
+    # otherwise; a dev or CI build has no published image to point to.
+    version = env.get("SOLO_RUNNER_VERSION", "").strip()
+    default_image = f"{IMAGE_REPOSITORY}:{version}" if re.fullmatch(r"\d+\.\d+\.\d+", version) else ""
+    config.runner_image = env.get("RUNNER_IMAGE", "").strip() or default_image
+    if not config.runner_image:
+        raise ConfigError("RUNNER_ISOLATION=container needs RUNNER_IMAGE (this build has no release version)")
+
+    config.job_docker = env.get("JOB_DOCKER", "").strip().lower() or "none"
+    if config.job_docker not in ("none", "host"):
+        raise ConfigError(f"JOB_DOCKER must be none or host, got {config.job_docker!r}")
+    config.job_docker_socket = env.get("JOB_DOCKER_SOCKET", "").strip() or config.job_docker_socket
+    if not config.job_docker_socket.startswith("/"):
+        raise ConfigError(f"JOB_DOCKER_SOCKET must be an absolute path on the host, got {config.job_docker_socket!r}")
+    config.job_docker_gid = env.get("JOB_DOCKER_GID", "").strip()
+    if config.job_docker_gid and not config.job_docker_gid.isdigit():
+        raise ConfigError(f"JOB_DOCKER_GID must be a group id (a number), got {config.job_docker_gid!r}")
+    if config.job_docker == "host" and not config.job_docker_gid:
+        # The socket mounted into this container belongs to the host's docker group.
+        config.job_docker_gid = _socket_gid(LOCAL_DOCKER_SOCKET)
+        if not config.job_docker_gid:
+            raise ConfigError(
+                "JOB_DOCKER=host needs JOB_DOCKER_GID, the host's docker group (getent group docker | cut -d: -f3)"
+            )
+
+    config.job_toolcache_volume = env.get("JOB_TOOLCACHE_VOLUME", "").strip()
+    if config.job_toolcache_volume and not re.fullmatch(r"[a-zA-Z0-9][a-zA-Z0-9_.-]*", config.job_toolcache_volume):
+        raise ConfigError(f"JOB_TOOLCACHE_VOLUME must be a volume name, got {config.job_toolcache_volume!r}")
+    config.job_cpus = env.get("JOB_CPUS", "").strip()
+    if config.job_cpus and (not re.fullmatch(r"\d+(\.\d+)?", config.job_cpus) or float(config.job_cpus) == 0):
+        raise ConfigError(f"JOB_CPUS must be a number of CPUs above 0, e.g. 1.5, got {config.job_cpus!r}")
+    config.job_memory = env.get("JOB_MEMORY", "").strip().lower()
+    if config.job_memory and not re.fullmatch(r"\d+[bkmg]?", config.job_memory):
+        raise ConfigError(f"JOB_MEMORY must be a size such as 2g or 1536m, got {config.job_memory!r}")
+    config.job_network = env.get("JOB_NETWORK", "").strip() or config.job_network
+    if not re.fullmatch(r"[a-zA-Z0-9][a-zA-Z0-9_.-]*", config.job_network):
+        raise ConfigError(f"JOB_NETWORK must be a network name, got {config.job_network!r}")

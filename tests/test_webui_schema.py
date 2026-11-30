@@ -142,3 +142,12 @@ def test_typescript_rendering():
     text = webui_types.render()
     assert "export interface Memory {\n  total?: number | null;" in text
     assert "export type Level = " in text
+
+
+def test_container_isolation_answers_fit_the_schema(tmp_path):
+    from test_webui import container_dispatcher
+
+    dispatcher = container_dispatcher(tmp_path, JOB_DOCKER="host", JOB_DOCKER_GID="988")
+    conforms(state.status(dispatcher), schema.Status)
+    conforms(checks.run(dispatcher), list[schema.Check])
+    conforms(state.config_view(dispatcher.config), schema.ConfigView)

@@ -56,6 +56,7 @@ The step-by-step flow is in [How it works](#how-it-works).
 - [Settings per repo](#settings-per-repo)
 - [PAT or GitHub App](#pat-or-github-app)
 - [Jobs that use Docker](#jobs-that-use-docker)
+- [Runner isolation](#runner-isolation)
 - [Monitoring](#monitoring)
 - [Web UI](#web-ui)
 - [Several hosts and scale set mode (experimental)](#several-hosts-and-scale-set-mode-experimental)
@@ -79,6 +80,15 @@ you trust before you start.
   `/var/run/docker.sock` mounted, any job can start a privileged container and
   own the host. Only mount it on a machine that runs nothing else, such as a
   small VPS used for CI alone. Rootless Docker or Sysbox reduce the risk.
+- **Jobs share solo-runner's container, unless each gets its own.** By
+  default every job step runs inside solo-runner's container: jobs on
+  parallel slots share its file system (`apt`, `/tmp`, the runner user's
+  home), whatever a job installs stays until the container restarts, and jobs
+  reach the dispatcher on `localhost`. With `RUNNER_ISOLATION=container` each
+  job runs in a fresh container of its own that is removed afterwards
+  ([Runner isolation](#runner-isolation)); solo-runner then needs Docker (the
+  socket, or a socket proxy), which makes the dispatcher root-equivalent on
+  the host, but the jobs get no Docker unless `JOB_DOCKER=host`.
 - **Your token stays out of jobs.** The dispatcher reads `GITHUB_TOKEN` and
   removes it from the environment before any runner starts. A job with the
   Docker socket can still read it from the container's configuration
@@ -89,16 +99,17 @@ you trust before you start.
   expiry date.
 - **Metrics are readable by every job.** With `METRICS_PORT` set, the
   dispatcher answers `GET /metrics` without authentication. Jobs run in the same
-  container, so any job can read it on `localhost`, and so can anything that
-  reaches the published port. It contains the names of all served repos, how
+  container (unless `RUNNER_ISOLATION=container`), so any job can read it on
+  `localhost`, and so can anything that reaches the published port. It contains the names of all served repos, how
   many jobs each one ran and is waiting for, and API error counts; no tokens,
   job names or logs. Publish the port on `127.0.0.1` or a private network only
   (`127.0.0.1:9464:9464`), and leave `METRICS_PORT` unset if one repo must not
   learn the names of the others.
 - **The web UI has no login and is readable by every job.** With
   `WEBUI_PORT` set, the dispatcher serves a read-only web UI without
-  authentication. Like the metrics, any job can read it on `localhost`, and
-  so can anything that reaches the published port. It shows more than the
+  authentication. Like the metrics, any job can read it on `localhost` (not
+  with `RUNNER_ISOLATION=container`), and so can anything that reaches the
+  published port. It shows more than the
   metrics: the names of all served repos, queued job and workflow names, the
   dispatcher's log and the runners' console output (job names and results;
   not the output of job steps, which only GitHub has), the effective settings
@@ -181,6 +192,15 @@ with the `_FILE` suffix (`GITHUB_TOKEN_FILE`, `GITHUB_APP_PRIVATE_KEY_FILE`).
 | `WEBUI_PORT` | – | Serve the read-only [web UI](#web-ui) on this port. Off when unset. No login: read [Security](#security) first. |
 | `WEBUI_ADDR` | `0.0.0.0` | Address the web UI listens on inside the container. |
 | `WEBUI_LOG_LINES` | `2000` | Log lines the web UI keeps in memory (100 to 100000). |
+| `RUNNER_ISOLATION` | `process` | `process`: jobs run in solo-runner's container. `container`: each job in a fresh container of its own. See [Runner isolation](#runner-isolation). |
+| `RUNNER_IMAGE` | the running release | `container` only: image of the job containers, e.g. your own (see [Bring your own runner image](#bring-your-own-runner-image)). Required for builds without a release version. |
+| `JOB_DOCKER` | `none` | `container` only: `host` mounts the host's Docker socket into every job container. Read [Security](#security) first. |
+| `JOB_DOCKER_SOCKET` | `/var/run/docker.sock` | `container` only: path of the Docker socket **on the host**, for `JOB_DOCKER=host`. |
+| `JOB_DOCKER_GID` | of the mounted socket | `container` only: the host's docker group, for `JOB_DOCKER=host` when solo-runner reaches Docker through a proxy. |
+| `JOB_TOOLCACHE_VOLUME` | – | `container` only: a named volume for `actions/setup-*` installs, shared by the job containers. |
+| `JOB_CPUS`, `JOB_MEMORY` | – | `container` only: limits per job container (`--cpus 1.5`, `--memory 2g`). |
+| `JOB_NETWORK` | `bridge` | `container` only: Docker network of the job containers. |
+| `DOCKER_HOST` | the socket | `container` only: how solo-runner reaches Docker, e.g. `tcp://socket-proxy:2375`. |
 | `LOG_FORMAT` | `text` | `text` or `json` (one object per line, runner output included). |
 | `RUNNER_TRACE` | `false` | Also log the runner's internal trace (`[RUNNER ...]`/`[WORKER ...]` lines, thousands per job). For debugging the runner itself. |
 | `RUNNER_NAME_PREFIX` | `solo-runner` | Runner names are `<prefix>-<repo>-<time>-<slot>`. Give each host its own prefix if several run against the same repos. |
@@ -291,6 +311,61 @@ Disk fills up with images. A daily cron job helps:
 ```bash
 17 4 * * * docker system prune -af --filter until=72h >/dev/null
 ```
+
+## Runner isolation
+
+By default (`RUNNER_ISOLATION=process`) the runner is a process in
+solo-runner's own container, and so is every job step. That needs nothing
+but the container, but jobs on parallel slots (`MAX_CONCURRENT` above 1) share
+its file system: two jobs running `sudo apt-get install` at the same time
+fail with `Could not get lock /var/lib/apt/lists/lock`, files in `/tmp` and
+the runner user's home are seen by the next job, and what a job installs with
+`apt` stays until the container is recreated.
+
+With `RUNNER_ISOLATION=container`, solo-runner starts **one container per
+job** from `RUNNER_IMAGE` (by default the release you run) and removes it
+after the job, as GitHub-hosted runners do with their VMs:
+
+- a fresh file system per job: `apt`, `/tmp` and the home directory are the
+  job's own, nothing carries over;
+- a network namespace of its own: jobs no longer reach the dispatcher, the
+  web UI or the metrics on `localhost`;
+- limits per job with `JOB_CPUS` and `JOB_MEMORY`;
+- no Docker for jobs unless `JOB_DOCKER=host`.
+
+solo-runner needs Docker for this, in one of two ways:
+
+**The socket, directly.** The simplest way, fine on a host that runs nothing
+but CI (`compose.yaml`, "One container per job"):
+
+```yaml
+    environment:
+      RUNNER_ISOLATION: container
+      JOB_TOOLCACHE_VOLUME: solo-runner-toolcache
+    volumes:
+      - /var/run/docker.sock:/var/run/docker.sock
+    group_add:
+      - "999"   # getent group docker | cut -d: -f3
+```
+
+**A socket proxy.** solo-runner gets only the parts of Docker's API it needs
+(containers and images) through
+[docker-socket-proxy](https://github.com/Tecnativa/docker-socket-proxy), on a
+network of their own: [`examples/container-isolation`](examples/container-isolation).
+This narrows what the dispatcher can do, but does not make it safe: whoever
+may create containers can create a privileged one.
+
+Jobs that use Docker set `JOB_DOCKER=host`: every job container then gets the
+host's socket (`JOB_DOCKER_SOCKET`) and docker group (`JOB_DOCKER_GID`), and
+its work directory as a host directory at the same path under `WORK_DIR`,
+which solo-runner must have mounted at that path to prepare and empty it (see
+above). Jobs with a `container:` key still do not work.
+
+Each job container is named like its runner and labelled
+`io.github.sebiweise.solo-runner.prefix=<RUNNER_NAME_PREFIX>`; solo-runner
+removes the ones a crash left behind when it starts. Starting a container
+costs a second or two per job. A custom `RUNNER_IMAGE` needs the runner in
+`RUNNER_DIR` and its `run.sh` (the image's entrypoint is replaced).
 
 ## Monitoring
 
@@ -462,6 +537,9 @@ ENTRYPOINT ["python3", "-m", "solo_runner"]
 ```
 
 It needs `python3` (3.10 or later) and the runner's `run.sh` in `RUNNER_DIR`.
+With `RUNNER_ISOLATION=container`, the job containers can come from another
+image than the dispatcher: set `RUNNER_IMAGE` to any runner image with
+`run.sh` in `RUNNER_DIR` (it does not need Python).
 
 ## How it works
 
@@ -512,6 +590,10 @@ sequenceDiagram
   host must belong to uid 1001.
 - **`permission denied ... docker.sock`**: `group_add` must be the host's
   docker group id.
+- **`Could not get lock /var/lib/apt/lists/lock`** with `MAX_CONCURRENT`
+  above 1: two jobs ran `apt-get` at the same time in solo-runner's container.
+  `RUNNER_ISOLATION=container` gives each job its own
+  ([Runner isolation](#runner-isolation)).
 - **Leftover offline runners** in a repo's settings: removed automatically at
   the next start if their name starts with `RUNNER_NAME_PREFIX`.
 

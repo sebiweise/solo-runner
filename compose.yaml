@@ -24,6 +24,13 @@ services:
       # so the work directory must have the same path on both sides.
       # Create it once: sudo install -d -o 1001 -g 1001 /srv/solo-runner/work
       # - /srv/solo-runner/work:/srv/solo-runner/work
+
+      # --- One container per job (RUNNER_ISOLATION=container in .env) -----
+      # Each job runs in a fresh container of its own, not in this one
+      # (README, "Runner isolation"). solo-runner starts them through the
+      # socket line above and `group_add` below; the jobs themselves get
+      # Docker only with JOB_DOCKER=host (then also the work directory line).
+      # Through a socket proxy instead of the socket: examples/container-isolation.
     # group_add:
     #   # The host's docker group: getent group docker | cut -d: -f3
     #   - "${DOCKER_GID:-999}"

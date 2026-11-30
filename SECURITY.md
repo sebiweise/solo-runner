@@ -16,8 +16,12 @@ socket mounted has root on the host, and can read the container's
 configuration including environment variables. The metrics endpoint and the
 web UI (both off by default) answer without authentication, and every job can
 read them on `localhost`, including the logs of other repos' runners; the web
-UI is read-only and never shows tokens or keys. See the "Security" section of
-the README.
+UI is read-only and never shows tokens or keys. By default jobs run in
+solo-runner's container and share its file system on parallel slots. With
+`RUNNER_ISOLATION=container` the dispatcher itself needs Docker (the socket or
+a socket proxy) and is root-equivalent on the host; a socket proxy narrows but
+does not remove that, and `JOB_DOCKER=host` gives every job the host's socket.
+See the "Security" and "Runner isolation" sections of the README.
 
 ## Supported versions
 

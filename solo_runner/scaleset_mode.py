@@ -162,8 +162,8 @@ class Listener(threading.Thread):
 
 
 class ScaleSetDispatcher(Dispatcher):
-    def __init__(self, config: Config, github=None, metrics=None, service_factory=None):
-        super().__init__(config, github, metrics)
+    def __init__(self, config: Config, github=None, metrics=None, service_factory=None, launcher=None):
+        super().__init__(config, github, metrics, launcher)
         self.listeners = {}
         self._service = service_factory or (lambda repo: ScaleSetService(self.github, repo))
         self._schedule_lock = threading.Lock()
@@ -271,6 +271,7 @@ class ScaleSetDispatcher(Dispatcher):
             f" scale set {cfg.name_prefix}, labels {','.join(cfg.runner_labels)}, auth {self.github.auth.kind}"
         )
         os.makedirs(cfg.work_dir, exist_ok=True)
+        self.launcher.startup()
         while not self._stopping.is_set():
             try:
                 self.refresh_repos(force=True)

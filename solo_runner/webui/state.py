@@ -140,6 +140,7 @@ def status(dispatcher) -> Status:
     return {
         "version": os.environ.get("SOLO_RUNNER_VERSION") or __version__,
         "mode": config.mode,
+        "isolation": config.runner_isolation,
         "now": time.time(),
         "started_at": dispatcher.started_at,
         "name_prefix": config.name_prefix,
@@ -224,7 +225,24 @@ def config_view(config) -> ConfigView:
         plain("SLOTS_DIR", config.slots_dir),
         plain("GITHUB_API_URL", config.api_url),
         plain("CONFIG_FILE", config.config_file),
+        plain("RUNNER_ISOLATION", config.runner_isolation),
     ]
+    if config.runner_isolation == "container":
+        settings += [
+            plain("RUNNER_IMAGE", config.runner_image),
+            (
+                "DOCKER_HOST",
+                os.environ.get("DOCKER_HOST", "") or "unix:///var/run/docker.sock (default)",
+                _from(config, "DOCKER_HOST"),
+            ),
+            plain("JOB_DOCKER", config.job_docker),
+            plain("JOB_DOCKER_SOCKET", config.job_docker_socket if config.job_docker == "host" else ""),
+            plain("JOB_DOCKER_GID", config.job_docker_gid),
+            plain("JOB_TOOLCACHE_VOLUME", config.job_toolcache_volume),
+            plain("JOB_CPUS", config.job_cpus),
+            plain("JOB_MEMORY", config.job_memory),
+            plain("JOB_NETWORK", config.job_network),
+        ]
     return {
         "settings": [{"name": name, "value": value, "source": source} for name, value, source in settings],
         "runner_labels": config.runner_labels,

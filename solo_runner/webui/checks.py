@@ -233,7 +233,65 @@ def _mounted(path: str, points) -> bool:
     return any(point != "/" and (path == point or path.startswith(point.rstrip("/") + "/")) for point in points)
 
 
+def _container_isolation(dispatcher, mountinfo) -> list:
+    config, launcher = dispatcher.config, dispatcher.launcher
+    result = []
+    if launcher.last_error:
+        result.append(
+            _check(
+                "isolation",
+                "error",
+                "Docker does not answer for the runner containers",
+                launcher.last_error,
+                "Check DOCKER_HOST and that the socket or socket proxy allows CONTAINERS, IMAGES and POST"
+                " (README, 'Runner isolation').",
+            )
+        )
+    else:
+        version = f", Docker {launcher.server_version}" if launcher.server_version else ""
+        detail = f"Image {config.runner_image}{version}."
+        result.append(_check("isolation", "ok", "Every job runs in a container of its own", detail))
+    if config.job_docker == "none":
+        result.append(
+            _check(
+                "docker",
+                "info",
+                "No Docker for jobs",
+                "JOB_DOCKER=none: the job containers get no Docker socket; jobs cannot use docker, services:"
+                " or container:.",
+                "Set JOB_DOCKER=host if jobs need Docker (README, 'Runner isolation').",
+            )
+        )
+        return result
+    work_dir = config.work_dir
+    points = mount_points(mountinfo)
+    if points is not None and not _mounted(work_dir, points):
+        result.append(
+            _check(
+                "docker",
+                "warning",
+                "WORK_DIR is not mounted from the host",
+                f"JOB_DOCKER=host: each job container gets its work directory from the host under {work_dir},"
+                " but solo-runner cannot prepare and empty it: it is not mounted here.",
+                f"Mount it at the same path on both sides, e.g. {work_dir}:{work_dir} in compose.yaml.",
+            )
+        )
+    else:
+        result.append(
+            _check(
+                "docker",
+                "info",
+                "Jobs can use Docker",
+                "JOB_DOCKER=host: every job container gets the host's Docker socket; every job is root on this host.",
+                f"WORK_DIR must have the same path on the host as in the container ({work_dir}).",
+            )
+        )
+    return result
+
+
 def docker(dispatcher, _now, socket_path=DOCKER_SOCKET, mountinfo=MOUNTINFO):
+    if dispatcher.config.runner_isolation == "container":
+        return _container_isolation(dispatcher, mountinfo)
     if not os.path.exists(socket_path):
         return _check(
             "docker",
@@ -315,13 +373,16 @@ def exposure(dispatcher, _now):
                 "GitHub decides which jobs a runner gets; see README.",
             )
         )
+    # Runner containers have a network namespace of their own: localhost there is not this container.
+    isolated = config.runner_isolation == "container"
     if config.metrics_port:
         result.append(
             _check(
                 "metrics",
                 "info",
-                "Metrics are readable by every job",
-                f"Port {config.metrics_port} answers without authentication.",
+                "Metrics answer without authentication" if isolated else "Metrics are readable by every job",
+                f"Port {config.metrics_port}: anyone who reaches it can read them"
+                + ("." if isolated else ", every job on localhost."),
                 "Publish it on 127.0.0.1 or a private network only.",
             )
         )
@@ -330,7 +391,9 @@ def exposure(dispatcher, _now):
             "webui",
             "info",
             "This web UI has no login",
-            "Every job can read it on localhost, including the logs of other repos.",
+            "Anyone who reaches its port can read it, including the logs of all repos."
+            if isolated
+            else "Every job can read it on localhost, including the logs of other repos.",
             "Publish the port on 127.0.0.1 only and put a reverse proxy with authentication in front.",
         )
     )

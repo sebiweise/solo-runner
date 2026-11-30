@@ -1,0 +1,69 @@
+# solo-runner with one container per job (RUNNER_ISOLATION=container), talking
+# to Docker through a socket proxy instead of the socket itself. See README.md
+# in this folder and the main README, "Runner isolation":
+#   cp ../../.env.example .env            # GITHUB_TOKEN, LABELS, MAX_CONCURRENT, ...
+#   docker compose up -d
+#
+# A fixed project name keeps the names of the containers and volumes predictable.
+name: solo-runner
+
+services:
+  solo-runner:
+    image: ghcr.io/sebiweise/solo-runner:0.5
+    restart: unless-stopped
+    # A stop also stops the runner containers; running jobs end.
+    stop_grace_period: 30s
+    env_file: .env
+    environment:
+      RUNNER_ISOLATION: container
+      # Docker's API through the proxy below. solo-runner itself has no socket.
+      DOCKER_HOST: tcp://socket-proxy:2375
+      # Node, Python, ... installed by actions/setup-* survive between jobs.
+      # Docker creates the volume with the first job container.
+      JOB_TOOLCACHE_VOLUME: solo-runner-toolcache
+      # Limits per job container, e.g. on a 2 vCPU / 4 GB host with
+      # MAX_CONCURRENT=2 in .env:
+      # JOB_CPUS: "1"
+      # JOB_MEMORY: 1800m
+      # Jobs that use Docker (docker build, services:): see README.md here.
+      # JOB_DOCKER: host
+    networks:
+      - default # GitHub, outbound HTTPS
+      - docker-api # the socket proxy, nothing else
+    depends_on:
+      - socket-proxy
+    logging:
+      driver: json-file
+      options:
+        max-size: "10m"
+        max-file: "3"
+
+  socket-proxy:
+    # Supported tags: lts, latest, 3.4 (rebuilt weekly from haproxy:3.4).
+    image: ghcr.io/tecnativa/docker-socket-proxy:3.4
+    restart: unless-stopped
+    security_opt:
+      - no-new-privileges:true
+    environment:
+      # What solo-runner needs to run the runner containers: create, start,
+      # inspect, read the logs of, stop and remove containers (CONTAINERS),
+      # pull RUNNER_IMAGE (IMAGES), and requests other than GET (POST).
+      # Everything else stays refused: exec, build, networks, volumes, swarm,
+      # secrets, system, ...
+      CONTAINERS: 1
+      IMAGES: 1
+      POST: 1
+    volumes:
+      - /var/run/docker.sock:/var/run/docker.sock:ro
+    networks:
+      - docker-api
+    logging:
+      driver: json-file
+      options:
+        max-size: "10m"
+        max-file: "3"
+
+networks:
+  # internal: no way out of it, and only these two containers in it.
+  docker-api:
+    internal: true

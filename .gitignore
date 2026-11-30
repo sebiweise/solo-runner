@@ -10,3 +10,4 @@ solo_runner/webui/static/
 node_modules/
 # Secrets of examples/webui-caddy
 caddy.env
+compose.override.yaml

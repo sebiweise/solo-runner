@@ -126,6 +126,7 @@ export interface GitHubInfo {
 export interface Status {
   version: string;
   mode: "poll" | "scaleset";
+  isolation: "process" | "container";
   now: number;
   started_at: number;
   name_prefix: string;

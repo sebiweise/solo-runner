@@ -100,6 +100,71 @@ jobs:
         if: always()
         run: docker compose down -v
 
+  # The socket proxy example (examples/container-isolation) with the image of
+  # this commit: solo-runner reaches Docker only through the proxy, the proxy
+  # lets through what a runner container needs and refuses the rest.
+  # GITHUB_API_URL points nowhere; the E2E test runs real jobs in containers.
+  example-container-isolation:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v7
+      - uses: docker/setup-buildx-action@v4
+      - uses: docker/build-push-action@v7
+        with:
+          context: .
+          load: true
+          tags: solo-runner:ci
+          build-args: VERSION=ci
+      - name: Configure
+        working-directory: examples/container-isolation
+        run: |
+          printf 'GITHUB_TOKEN=ci\nGITHUB_API_URL=http://127.0.0.1:9\nRUNNER_IMAGE=solo-runner:ci\n' > .env
+          printf 'services:\n  solo-runner:\n    image: solo-runner:ci\n' > compose.override.yaml
+          docker compose config -q
+      - name: Start
+        working-directory: examples/container-isolation
+        run: docker compose up -d --wait --wait-timeout 120
+      - name: Check
+        working-directory: examples/container-isolation
+        run: |
+          fail() { echo "::error::$*"; exit 1; }
+          for _ in $(seq 30); do
+            docker compose logs solo-runner | grep -q "runner containers: " && break
+            sleep 2
+          done
+          docker compose logs solo-runner | grep "runner containers: "
+          docker compose logs solo-runner | grep -q "runner containers: Docker " \
+            || fail "solo-runner does not reach Docker through the proxy"
+          # The dispatcher has no socket of its own.
+          if docker compose exec -T solo-runner test -e /var/run/docker.sock; then
+            fail "the Docker socket is mounted into solo-runner"
+          fi
+          # What the launcher does for a job, through the proxy.
+          x() { docker compose exec -T solo-runner docker "$@"; }
+          x run -d --name proxy-check --init --entrypoint /bin/sh \
+            --label io.github.sebiweise.solo-runner.prefix=proxy-check solo-runner:ci -c 'echo proxy-ok'
+          for _ in $(seq 15); do
+            [ "$(x inspect -f '{{.State.Status}}' proxy-check)" = exited ] && break
+            sleep 1
+          done
+          [ "$(x inspect -f '{{.State.Status}} {{.State.ExitCode}}' proxy-check)" = "exited 0" ] \
+            || fail "check container did not run"
+          x logs --timestamps proxy-check | grep -Eq '^[0-9-]+T[0-9:.]+Z proxy-ok$' || fail "no logs"
+          [ "$(x ps -aq --filter label=io.github.sebiweise.solo-runner.prefix=proxy-check)" != "" ] \
+            || fail "label filter does not work"
+          x rm -f -v proxy-check
+          # Refused: anything a runner container does not need.
+          if x network ls >/dev/null 2>&1; then fail "the proxy lets the network API through"; fi
+          if x volume ls >/dev/null 2>&1; then fail "the proxy lets the volume API through"; fi
+      - name: Logs
+        if: failure()
+        working-directory: examples/container-isolation
+        run: docker compose logs
+      - name: Stop
+        if: always()
+        working-directory: examples/container-isolation
+        run: docker compose down -v
+
   image:
     runs-on: ubuntu-latest
     steps:

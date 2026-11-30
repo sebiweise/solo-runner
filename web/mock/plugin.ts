@@ -12,6 +12,7 @@ function status(): Status {
   return {
     version: "0.4.0-dev",
     mode: "poll",
+    isolation: "container",
     now: t,
     started_at: start,
     name_prefix: "solo-runner",

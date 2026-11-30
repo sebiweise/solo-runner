@@ -60,16 +60,24 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        # scaleset: experimental mode; GitHub assigns the jobs to a scale set.
-        mode: [poll, scaleset]
+        include:
+          - mode: poll
+            isolation: process
+          # Experimental mode; GitHub assigns the jobs to a scale set.
+          - mode: scaleset
+            isolation: process
+          # A container per runner, started through this runner's Docker.
+          - mode: poll
+            isolation: container
     env:
       GH_TOKEN: ${{ secrets.E2E_GITHUB_TOKEN }}
       IMAGE: ${{ inputs.image || 'solo-runner:e2e' }}
       # Label and runner name prefix unique to this attempt: only this
       # container takes the jobs, and only its runners are checked/removed.
-      LABEL: e2e-${{ matrix.mode }}-${{ github.run_id }}-${{ github.run_attempt }}
-      CONTAINER: solo-runner-e2e-${{ matrix.mode }}
+      LABEL: e2e-${{ matrix.mode }}-${{ matrix.isolation }}-${{ github.run_id }}-${{ github.run_attempt }}
+      CONTAINER: solo-runner-e2e-${{ matrix.mode }}-${{ matrix.isolation }}
       MODE: ${{ matrix.mode }}
+      RUNNER_ISOLATION: ${{ matrix.isolation }}
     steps:
       - uses: actions/checkout@v7
         if: inputs.image == ''
@@ -87,10 +95,20 @@ jobs:
         env:
           GITHUB_TOKEN: ${{ secrets.E2E_GITHUB_TOKEN }}
         run: |
+          # Container isolation: the dispatcher starts the runner containers
+          # through this runner's Docker socket, from the image under test.
+          extra=()
+          if [ "$RUNNER_ISOLATION" = container ]; then
+            extra=(-v /var/run/docker.sock:/var/run/docker.sock
+                   --group-add "$(stat -c %g /var/run/docker.sock)"
+                   -e RUNNER_IMAGE="$IMAGE")
+          fi
           # The token is passed by name, so it is not on the command line.
           docker run -d --name "$CONTAINER" \
             -e GITHUB_TOKEN \
             -e MODE \
+            -e RUNNER_ISOLATION \
+            "${extra[@]}" \
             -e REPOS="$E2E_REPO" \
             -e LABELS="$LABEL" \
             -e RUNNER_NAME_PREFIX="$LABEL" \
@@ -181,6 +199,14 @@ jobs:
             --jq ".runners[] | select(.name | startswith(\"$LABEL-\")) | .name")
           [ -z "$left" ] || fail "runners left behind: $left"
 
+          # Container isolation: every runner container is gone again.
+          if [ "$RUNNER_ISOLATION" = container ]; then
+            docker logs "$CONTAINER" 2>&1 | grep -q "runner containers: Docker" \
+              || fail "Docker not reachable for runner containers"
+            left=$(docker ps -aq --filter "label=io.github.sebiweise.solo-runner.prefix=$LABEL")
+            [ -z "$left" ] || fail "runner containers left behind: $left"
+          fi
+
           # SIGTERM stops it cleanly.
           docker stop -t 30 "$CONTAINER"
           docker logs "$CONTAINER" 2>&1 | tail -1 | grep -q "stopped" || fail "no clean shutdown"
@@ -200,6 +226,8 @@ jobs:
           RUN_ID: ${{ steps.dispatch.outputs.run_id }}
         run: |
           docker rm -f "$CONTAINER" >/dev/null 2>&1 || true
+          left=$(docker ps -aq --filter "label=io.github.sebiweise.solo-runner.prefix=$LABEL")
+          if [ -n "$left" ]; then docker rm -f $left >/dev/null 2>&1 || true; fi
           if [ -n "$RUN_ID" ] \
             && [ "$(gh api "repos/$E2E_REPO/actions/runs/$RUN_ID" --jq .status)" != completed ]; then
             gh api -X POST "repos/$E2E_REPO/actions/runs/$RUN_ID/cancel" || true

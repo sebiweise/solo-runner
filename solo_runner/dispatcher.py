@@ -15,12 +15,10 @@ rate limit.
 
 import calendar
 import collections
-import contextlib
 import fnmatch
 import os
 import queue
 import re
-import shutil
 import signal
 import subprocess
 import threading
@@ -30,6 +28,12 @@ import urllib.request
 
 from .config import Config
 from .github import AppAuth, GitHub, GitHubError, TokenAuth
+from .launcher import (  # noqa: F401 - clear_dir, prepare_runner_copy, runner_env: re-exported
+    clear_dir,
+    make_launcher,
+    prepare_runner_copy,
+    runner_env,
+)
 from .log import log, passthrough
 from .metrics import Metrics
 
@@ -39,7 +43,6 @@ SCAN_TIMEOUT = 120
 # The main loop must finish a round at least this often (or 10 POLL_INTERVALs,
 # if longer); otherwise the watchdog ends the process so Docker restarts it.
 STALL_AFTER = 600
-_RUNNER_STATE = {".runner", ".credentials", ".credentials_rsaparams"}
 # What run.sh prints when a job ends ("Job build completed with result: Succeeded").
 _JOB_RESULT = re.compile(r"Job (.+?) completed with result: (\w+)")
 # Finished runners the web UI lists, and recent runner errors it shows.
@@ -143,67 +146,6 @@ def queued_seconds(created_at: str, now: float) -> float | None:
     return max(0.0, now - created)
 
 
-def runner_env(config: Config, base) -> dict:
-    """The environment a runner (and every job step it starts) gets."""
-    env = dict(base)
-    # ghcr.io/actions/actions-runner sets ACTIONS_RUNNER_PRINT_LOG_TO_STDOUT=1,
-    # which copies the runner's internal trace (thousands of lines per job) to
-    # stdout. The job's own output is in GitHub's UI anyway, so it is off
-    # unless RUNNER_TRACE asks for it.
-    env.pop("ACTIONS_RUNNER_PRINT_LOG_TO_STDOUT", None)
-    if config.runner_trace:
-        env["ACTIONS_RUNNER_PRINT_LOG_TO_STDOUT"] = "1"
-    if os.geteuid() == 0:
-        env["RUNNER_ALLOW_RUNASROOT"] = "1"
-    return env
-
-
-def clear_dir(path: str) -> None:
-    """Empty path (create it if missing), keeping the directory itself."""
-    os.makedirs(path, exist_ok=True)
-    for entry in os.listdir(path):
-        full = os.path.join(path, entry)
-        if os.path.isdir(full) and not os.path.islink(full):
-            shutil.rmtree(full, ignore_errors=True)
-        else:
-            with contextlib.suppress(OSError):
-                os.remove(full)
-
-
-def _link_or_copy(src, dst):
-    try:
-        os.link(src, dst)
-    except OSError:
-        shutil.copy2(src, dst)
-
-
-def prepare_runner_copy(runner_dir: str, target: str) -> None:
-    """A fresh copy of the runner installation for one job, hard-linked where possible.
-
-    Each runner writes its own state (.runner, _diag, self-updates) into its
-    directory, so concurrent runners cannot share one, and a new job should not
-    see what the previous one left behind.
-    """
-    shutil.rmtree(target, ignore_errors=True)
-    os.makedirs(target)
-    for entry in os.listdir(runner_dir):
-        src, dst = os.path.join(runner_dir, entry), os.path.join(target, entry)
-        # _work, _diag, the slots themselves and a registered runner's identity
-        # are per-runner state, not part of the installation.
-        if (
-            entry.startswith("_")
-            or entry in _RUNNER_STATE
-            or os.path.abspath(src) in (os.path.abspath(target), os.path.abspath(os.path.dirname(target)))
-        ):
-            continue
-        if os.path.isdir(src) and not os.path.islink(src):
-            shutil.copytree(src, dst, symlinks=True, copy_function=_link_or_copy)
-        elif os.path.islink(src):
-            os.symlink(os.readlink(src), dst)
-        else:
-            _link_or_copy(src, dst)
-
-
 class Slot:
     """One running (or starting) JIT runner."""
 
@@ -255,8 +197,10 @@ class Slot:
 
 
 class Dispatcher:
-    def __init__(self, config: Config, github: GitHub = None, metrics: Metrics = None):
+    def __init__(self, config: Config, github: GitHub = None, metrics: Metrics = None, launcher=None):
         self.config = config
+        # A process in this container, or a container of its own (launcher.py).
+        self.launcher = launcher or make_launcher(config)
         self.metrics = metrics or Metrics()
         self.metrics.collect = self._gauges
         if github is None:
@@ -527,30 +471,16 @@ class Dispatcher:
 
     def run_runner(self, slot: Slot) -> None:
         config = self.config
-        work = os.path.join(config.work_dir, f"slot-{slot.index}")
-        runner_copy = os.path.join(config.slots_dir, f"slot-{slot.index}")
+        launcher = self.launcher
         try:
-            clear_dir(work)
-            prepare_runner_copy(config.runner_dir, runner_copy)
-
+            launcher.prepare(slot)
             short = slot.repo.split("/", 1)[1]
             slot.name = f"{config.name_prefix}-{short}-{int(time.time())}-{slot.index}"[:64]
-            # Same path inside and outside the container (see README): the host's
-            # Docker daemon resolves a job's `docker run -v "$PWD:..."` there.
-            jit = self.register_runner(slot, work)
+            jit = self.register_runner(slot, launcher.work_folder(slot))
             slot.runner_id = jit["runner"]["id"]
             self.metrics.inc("solo_runner_runners_started_total", repo=slot.repo)
+            slot.process = launcher.start(slot, jit["encoded_jit_config"])
             log(f"{slot.repo}: started runner {slot.name}", slot=slot.index)
-
-            env = runner_env(config, os.environ)
-            slot.process = subprocess.Popen(
-                ["./run.sh", "--jitconfig", jit["encoded_jit_config"]],
-                cwd=runner_copy,
-                stdout=subprocess.PIPE,
-                stderr=subprocess.STDOUT,
-                text=True,
-                env=env,
-            )
 
             def pump():
                 for line in slot.process.stdout:
@@ -591,8 +521,7 @@ class Dispatcher:
                     self.unregister_runner(slot)
                 except (GitHubError, OSError) as err:
                     log(f"{slot.repo}: could not remove runner {slot.name}: {err}", slot=slot.index)
-            clear_dir(work)
-            shutil.rmtree(runner_copy, ignore_errors=True)
+            launcher.cleanup(slot)
             if slot.runner_id is not None:
                 log(f"{slot.repo}: runner {slot.name} finished", slot=slot.index)
 
@@ -712,6 +641,7 @@ class Dispatcher:
         if cfg.config_file:
             log(f"{cfg.config_file}: settings for {len(cfg.repo_settings)} repo entries")
         os.makedirs(cfg.work_dir, exist_ok=True)
+        self.launcher.startup()
         while not self._stopping.is_set():
             try:
                 self.refresh_repos(force=True)

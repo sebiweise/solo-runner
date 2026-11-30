@@ -28,6 +28,8 @@ solo_runner/            the dispatcher, Python standard library only
                         optional CONFIG_FILE with labels/max_concurrent per repo (RepoSettings)
   miniyaml.py           the small YAML subset CONFIG_FILE accepts (no PyYAML)
   dispatcher.py         job_matches, pick_jobs, filter_repos, slots, main loop (Dispatcher)
+  launcher.py           where a runner runs: ProcessLauncher (run.sh as a child process, default) or
+                        ContainerLauncher (RUNNER_ISOLATION=container: docker CLI, one container per job)
   scaleset.py           client for the runner scale set API (Actions service, preview)
   scaleset_mode.py      MODE=scaleset: one scale set + listener thread per repo (ScaleSetDispatcher)
   github.py             REST client on urllib: ETag cache, pagination, jobs, JIT config, runners
@@ -73,6 +75,12 @@ compose.yaml, .env.example   what users copy to their host
   `queued_jobs()` searches runs in all four states (`RUN_STATES`).
 - `pick_jobs()` skips as many jobs per repo as that repo has started but idle
   runners, since those will take one of them.
+- Each slot runs in its own thread; `Dispatcher.launcher` decides where the
+  runner runs. With `RUNNER_ISOLATION=container` (`ContainerLauncher`) it is
+  `docker run -d` of `RUNNER_IMAGE` with `run.sh` as entrypoint; state is
+  polled with `docker inspect` and the output read with `docker logs -f`,
+  reopened with `--since` when it breaks, because a socket proxy (haproxy)
+  cuts idle connections after 10 minutes. The default (`ProcessLauncher`):
 - Each slot runs in its own thread: empty `WORK_DIR/slot-N`, a hard-linked copy
   of the runner installation in `SLOTS_DIR/slot-N`, `generate-jitconfig`, then
   `./run.sh --jitconfig ...`. "Running job:" in the runner's output marks the

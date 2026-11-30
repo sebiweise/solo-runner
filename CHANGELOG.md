@@ -6,6 +6,19 @@ releases.
 
 ## [Unreleased]
 
+### Added
+
+- `RUNNER_ISOLATION=container`: every job runs in a fresh container of its
+  own, started from `RUNNER_IMAGE` (default: the running release) and removed
+  after the job, instead of in solo-runner's container. Jobs on parallel slots
+  no longer share `apt`, `/tmp` or the home directory, and no longer reach
+  the dispatcher on `localhost`. solo-runner reaches Docker through the
+  socket or a socket proxy (`DOCKER_HOST`, `examples/container-isolation`);
+  jobs get Docker only with `JOB_DOCKER=host`. New settings
+  `RUNNER_ISOLATION`, `RUNNER_IMAGE`, `JOB_DOCKER`, `JOB_DOCKER_SOCKET`,
+  `JOB_DOCKER_GID`, `JOB_TOOLCACHE_VOLUME`, `JOB_CPUS`, `JOB_MEMORY` and
+  `JOB_NETWORK`. The default, `process`, works as before.
+
 ### Changed
 
 - Web UI, Health: with the Docker socket mounted, "Jobs can use Docker" is

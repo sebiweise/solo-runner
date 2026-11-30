@@ -145,6 +145,7 @@ class Status(TypedDict):
 
     version: str
     mode: Literal["poll", "scaleset"]
+    isolation: Literal["process", "container"]
     now: float
     started_at: float
     name_prefix: str

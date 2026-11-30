@@ -104,7 +104,8 @@ export function App() {
         {s ? (
           <>
             <span>
-              {s.mode === "scaleset" ? "scale set mode" : "poll mode"} · {s.host.hostname}
+              {s.mode === "scaleset" ? "scale set mode" : "poll mode"} ·{" "}
+              {s.isolation === "container" ? "a container per job" : "jobs in this container"} · {s.host.hostname}
             </span>
             <span>
               last full scan {ago(s.last_full_scan_at, now)} · updated {ago(status.updatedAt, now)}

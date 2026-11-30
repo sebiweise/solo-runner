@@ -381,3 +381,44 @@ def test_static_dir_matches_the_dockerfile():
     from solo_runner import webui
 
     assert webui.STATIC_DIR.replace(os.sep, "/").endswith("solo_runner/webui/static")
+
+
+# --- container isolation ----------------------------------------------------
+
+
+def container_dispatcher(tmp_path, **extra):
+    env = {"RUNNER_ISOLATION": "container", "RUNNER_IMAGE": "ghcr.io/sebiweise/solo-runner:9.9.9", **extra}
+    return make_dispatcher(tmp_path, **env)
+
+
+def test_container_isolation_checks(tmp_path):
+    dispatcher = container_dispatcher(tmp_path)
+    dispatcher.launcher.server_version = "29.1.0"
+    found = {check["id"]: check for check in checks.run(dispatcher)}
+    assert found["isolation"]["level"] == "ok" and "Docker 29.1.0" in found["isolation"]["detail"]
+    assert (found["docker"]["level"], found["docker"]["title"]) == ("info", "No Docker for jobs")
+    assert "Anyone who reaches its port" in found["webui"]["detail"]
+    dispatcher.launcher.last_error = "docker run: Cannot connect to the Docker daemon"
+    found = {check["id"]: check for check in checks.run(dispatcher)}
+    assert found["isolation"]["level"] == "error" and "Cannot connect" in found["isolation"]["detail"]
+
+
+def test_container_isolation_with_docker_for_jobs(tmp_path):
+    dispatcher = container_dispatcher(tmp_path, JOB_DOCKER="host", JOB_DOCKER_GID="988", WORK_DIR="/srv/x/work")
+    mountinfo = tmp_path / "mountinfo"
+    mountinfo.write_text("1 0 0:1 / / rw - overlay overlay rw\n")
+    (found,) = [c for c in checks.docker(dispatcher, 0, mountinfo=str(mountinfo)) if c["id"] == "docker"]
+    assert (found["level"], found["title"]) == ("warning", "WORK_DIR is not mounted from the host")
+    mountinfo.write_text("1 0 0:1 / / rw - overlay overlay rw\n2 1 8:1 /srv/x/work /srv/x/work rw - ext4 /dev/sda rw\n")
+    (found,) = [c for c in checks.docker(dispatcher, 0, mountinfo=str(mountinfo)) if c["id"] == "docker"]
+    assert (found["level"], found["title"]) == ("info", "Jobs can use Docker")
+
+
+def test_container_isolation_in_status_and_settings(tmp_path):
+    dispatcher = container_dispatcher(tmp_path, JOB_MEMORY="2g")
+    assert state.status(dispatcher)["isolation"] == "container"
+    settings = {item["name"]: item["value"] for item in state.config_view(dispatcher.config)["settings"]}
+    assert settings["RUNNER_ISOLATION"] == "container" and settings["JOB_MEMORY"] == "2g"
+    assert settings["RUNNER_IMAGE"] == "ghcr.io/sebiweise/solo-runner:9.9.9"
+    plain = {item["name"] for item in state.config_view(make_dispatcher(tmp_path).config)["settings"]}
+    assert "RUNNER_ISOLATION" in plain and "JOB_MEMORY" not in plain
