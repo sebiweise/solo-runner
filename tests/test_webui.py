@@ -223,12 +223,45 @@ def test_no_repos_and_stalled_loop(tmp_path):
     assert found["stall"]["level"] == "error"
 
 
+MOUNTINFO = """\
+600 550 0:52 / / rw,relatime master:300 - overlay overlay rw,lowerdir=/x
+601 600 0:55 / /proc rw,nosuid,nodev,noexec,relatime - proc proc rw
+610 600 8:1 /srv/gh-runner/work /srv/gh-runner/work rw,relatime - ext4 /dev/sda1 rw
+611 600 8:1 /var/run/docker.sock /run/docker.sock rw,relatime - ext4 /dev/sda1 rw
+612 600 8:1 /data/with\\040space /srv/with\\040space rw,relatime - ext4 /dev/sda1 rw
+"""
+
+
+def test_mount_points(tmp_path):
+    path = tmp_path / "mountinfo"
+    path.write_text(MOUNTINFO)
+    points = checks.mount_points(str(path))
+    assert "/srv/gh-runner/work" in points and "/srv/with space" in points and "/" in points
+    assert checks.mount_points(str(tmp_path / "missing")) is None
+    assert checks._mounted("/srv/gh-runner/work", points)
+    assert checks._mounted("/srv/gh-runner/work/slot-0", points)
+    assert not checks._mounted("/srv/gh-runner/workspace", points)
+    assert not checks._mounted("/srv/solo-runner/work", points)  # only the container's root
+
+
 def test_docker_check(tmp_path):
-    dispatcher = make_dispatcher(tmp_path)
+    dispatcher = make_dispatcher(tmp_path, WORK_DIR="/srv/gh-runner/work")
     assert checks.docker(dispatcher, 0, str(tmp_path / "missing.sock"))["level"] == "info"
     sock = tmp_path / "docker.sock"
     sock.write_text("")
-    assert checks.docker(dispatcher, 0, str(sock))["level"] == "warning"
+    mountinfo = tmp_path / "mountinfo"
+    mountinfo.write_text(MOUNTINFO)
+    # Socket and WORK_DIR mounted: the intended setup, no problem to fix.
+    found = checks.docker(dispatcher, 0, str(sock), str(mountinfo))
+    assert (found["level"], found["title"]) == ("info", "Jobs can use Docker")
+    assert "mounted from the host" in found["detail"]
+    # WORK_DIR only inside the container: jobs' docker run -v would get the wrong directory.
+    other = make_dispatcher(tmp_path, WORK_DIR="/srv/solo-runner/work")
+    found = checks.docker(other, 0, str(sock), str(mountinfo))
+    assert (found["level"], found["title"]) == ("warning", "WORK_DIR is not mounted from the host")
+    assert "/srv/solo-runner/work:/srv/solo-runner/work" in found["hint"]
+    # Not Linux, mounts unknown: no guess.
+    assert checks.docker(other, 0, str(sock), str(tmp_path / "missing"))["level"] == "info"
 
 
 def test_disk_check(tmp_path):

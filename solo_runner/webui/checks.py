@@ -9,12 +9,14 @@ warning, info, ok), title, detail and hint.
 
 import calendar
 import os
+import re
 import shutil
 import time
 
 from .schema import Check
 
 DOCKER_SOCKET = "/var/run/docker.sock"
+MOUNTINFO = "/proc/self/mountinfo"
 TOKEN_WARN_DAYS = 14
 TOKEN_ERROR_DAYS = 3
 DISK_WARN = 0.10  # free share
@@ -209,7 +211,29 @@ def loop(dispatcher, now):
     return result
 
 
-def docker(dispatcher, _now, socket_path=DOCKER_SOCKET):
+def _unescape(field: str) -> str:
+    # mountinfo writes space, tab, newline and backslash as octal escapes (\040).
+    return re.sub(r"\\([0-7]{3})", lambda match: chr(int(match.group(1), 8)), field)
+
+
+def mount_points(path: str = MOUNTINFO):
+    """Mount points of this container's mount namespace, or None if unknown (not Linux)."""
+    try:
+        with open(path, encoding="utf-8", errors="replace") as handle:
+            lines = handle.read().splitlines()
+    except OSError:
+        return None
+    # Field 5 of each line is the mount point (proc(5), /proc/pid/mountinfo).
+    return {_unescape(parts[4]) for parts in (line.split() for line in lines) if len(parts) > 4}
+
+
+def _mounted(path: str, points) -> bool:
+    """True if path is a mount point or lies below one (other than the container's root)."""
+    path = path.rstrip("/") or "/"
+    return any(point != "/" and (path == point or path.startswith(point.rstrip("/") + "/")) for point in points)
+
+
+def docker(dispatcher, _now, socket_path=DOCKER_SOCKET, mountinfo=MOUNTINFO):
     if not os.path.exists(socket_path):
         return _check(
             "docker",
@@ -226,12 +250,30 @@ def docker(dispatcher, _now, socket_path=DOCKER_SOCKET):
             f"{socket_path} is mounted, but the runner user (uid {os.getuid()}) may not use it.",
             "Add the host's docker group to group_add in compose.yaml (getent group docker | cut -d: -f3).",
         )
+    work_dir = dispatcher.config.work_dir
+    points = mount_points(mountinfo)
+    if points is not None and not _mounted(work_dir, points):
+        # The host's daemon resolves a job's `docker run -v "$PWD:..."` on the
+        # host, where a WORK_DIR that only exists in the container is missing.
+        return _check(
+            "docker",
+            "warning",
+            "WORK_DIR is not mounted from the host",
+            f"Jobs can use Docker, but WORK_DIR ({work_dir}) exists only in the container: a job's"
+            ' `docker run -v "$PWD:/src"` would get an empty directory of the host.',
+            f"Mount it at the same path on both sides, e.g. {work_dir}:{work_dir} in compose.yaml"
+            " (README, 'Jobs that use Docker').",
+        )
+    # A deliberate setup (README, Security), not a problem to fix: info, not warning.
+    detail = "The Docker socket is mounted: every job is root on this host."
+    if points is not None:
+        detail += f" WORK_DIR ({work_dir}) is mounted from the host."
     return _check(
         "docker",
-        "warning",
+        "info",
         "Jobs can use Docker",
-        "The Docker socket is mounted: every job is root on this host.",
-        f"Mount WORK_DIR ({dispatcher.config.work_dir}) at the same path on the host and in the container.",
+        detail,
+        f"WORK_DIR must have the same path on the host as in the container ({work_dir}).",
     )
 
 

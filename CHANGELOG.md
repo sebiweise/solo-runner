@@ -6,6 +6,14 @@ releases.
 
 ## [Unreleased]
 
+### Changed
+
+- Web UI, Health: with the Docker socket mounted, "Jobs can use Docker" is
+  now an info instead of a warning (it is a deliberate setup). It becomes a
+  warning, "WORK_DIR is not mounted from the host", only when `WORK_DIR` is
+  not a mount, so a job's `docker run -v "$PWD:..."` would get the wrong
+  directory.
+
 ## [0.4.1] - 2026-11-30
 
 ### Added

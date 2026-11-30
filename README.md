@@ -355,7 +355,9 @@ sub-path ([Getting to the web UI](#getting-to-the-web-ui)). Read the
   that expires within 14 days, repos that do not answer, runners that fail to
   register (missing permission), queued jobs nobody takes, config file
   entries that match no repo, a failing heartbeat, a stuck main loop, a
-  Docker socket the runner user cannot use, a disk that is getting full.
+  Docker socket the runner user cannot use, a `WORK_DIR` that is not
+  mounted from the host while jobs can use Docker, a disk that is getting
+  full.
   Below them the effective settings (secrets hidden) and where each came from.
 
 Invalid settings still stop solo-runner before the web UI starts; those
