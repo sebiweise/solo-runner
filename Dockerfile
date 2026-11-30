@@ -7,7 +7,8 @@
 FROM --platform=$BUILDPLATFORM node:26-alpine AS web
 WORKDIR /web
 COPY web/package.json web/package-lock.json ./
-RUN npm ci --no-audit --no-fund
+# No package needs an install script; --ignore-scripts keeps it that way.
+RUN npm ci --ignore-scripts --no-audit --no-fund
 COPY web/ ./
 RUN npm run build -- --outDir /web/dist
 

@@ -1,3 +1,4 @@
+import contextlib
 import json
 import os
 import threading
@@ -315,6 +316,20 @@ def test_static_files(server):
         with pytest.raises(urllib.error.HTTPError) as err:
             get(base + path)
         assert err.value.code == 404, path
+
+
+def test_static_files_lists_regular_files_only(tmp_path):
+    from solo_runner.webui import static_files
+
+    (tmp_path / "assets").mkdir()
+    (tmp_path / "index.html").write_text("x")
+    (tmp_path / "assets" / "app.js").write_text("x")
+    (tmp_path.parent / "outside.txt").write_text("secret")
+    with contextlib.suppress(OSError):  # no symlinks without privileges on Windows
+        (tmp_path / "link.txt").symlink_to(tmp_path.parent / "outside.txt")
+    files = static_files(str(tmp_path))
+    assert sorted(files) == ["assets/app.js", "index.html"]
+    assert files["index.html"][1] == "text/html; charset=utf-8"
 
 
 def test_fallback_page_without_a_built_frontend(tmp_path):

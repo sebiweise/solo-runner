@@ -36,7 +36,9 @@ export function LogsPage() {
   const box = useRef<HTMLDivElement>(null);
 
   const slots = useMemo(
-    () => [...new Set(lines.map((line) => line.fields.slot).filter((value): value is string => !!value))].sort(),
+    () => [...new Set(lines.map((line) => line.fields.slot).filter((value): value is string => !!value))].sort(
+        (a, b) => Number(a) - Number(b),
+      ),
     [lines],
   );
   const shown = useMemo(() => {

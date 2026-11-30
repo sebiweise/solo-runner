@@ -39,7 +39,7 @@ class _Handler(BaseHTTPRequestHandler):
     server_version = "solo-runner"
     sys_version = ""  # no Python version in the Server header
     dispatcher = None
-    static_dir = STATIC_DIR
+    files = {}  # static_files(): URL path -> (file, content type)
     streams = None  # threading.BoundedSemaphore
 
     # --- plumbing ---------------------------------------------------------
@@ -147,27 +147,42 @@ class _Handler(BaseHTTPRequestHandler):
             self.streams.release()
 
     def _static(self, path: str) -> None:
-        root = os.path.realpath(self.static_dir)
+        # Only files listed when the server started are served: the request
+        # path is a key into that list and never becomes a file system path.
         relative = urllib.parse.unquote(path).lstrip("/") or "index.html"
-        full = os.path.realpath(os.path.join(root, relative))
-        # realpath resolves "..": anything outside the static directory is refused.
-        if os.path.commonpath([root, full]) != root:
-            self._send(404, b"not found", "text/plain; charset=utf-8")
-            return
-        if not os.path.isfile(full):
+        found = self.files.get(relative)
+        if found is None:
             if relative == "index.html":
                 self._send(200, FALLBACK, "text/html; charset=utf-8")
             else:
                 self._send(404, b"not found", "text/plain; charset=utf-8")
             return
+        full, content_type = found
         with open(full, "rb") as handle:
             body = handle.read()
-        content_type = mimetypes.guess_type(full)[0] or "application/octet-stream"
-        if content_type.startswith("text/") or content_type in ("application/javascript", "image/svg+xml"):
-            content_type += "; charset=utf-8"
         # Vite puts a content hash in every file name under assets/.
         cache = "public, max-age=31536000, immutable" if relative.startswith("assets/") else "no-cache"
         self._send(200, body, content_type, cache)
+
+
+def static_files(static_dir: str) -> dict:
+    """URL path ("assets/index-1a2b.js") -> (file, content type) for every file under static_dir.
+
+    The frontend is built into the image and does not change while the
+    dispatcher runs, so it is listed once. Symbolic links are not followed.
+    """
+    files = {}
+    for folder, _dirs, names in os.walk(static_dir):
+        for name in names:
+            full = os.path.join(folder, name)
+            if os.path.islink(full) or not os.path.isfile(full):
+                continue
+            relative = os.path.relpath(full, static_dir).replace(os.sep, "/")
+            content_type = mimetypes.guess_type(name)[0] or "application/octet-stream"
+            if content_type.startswith("text/") or content_type in ("application/javascript", "image/svg+xml"):
+                content_type += "; charset=utf-8"
+            files[relative] = (full, content_type)
+    return files
 
 
 class Server(ThreadingHTTPServer):
@@ -187,7 +202,11 @@ def serve(dispatcher, addr: str, port: int, static_dir: str = STATIC_DIR) -> Ser
     handler = type(
         "Handler",
         (_Handler,),
-        {"dispatcher": dispatcher, "static_dir": static_dir, "streams": threading.BoundedSemaphore(MAX_STREAMS)},
+        {
+            "dispatcher": dispatcher,
+            "files": static_files(static_dir),
+            "streams": threading.BoundedSemaphore(MAX_STREAMS),
+        },
     )
     server = Server((addr, port), handler)
     threading.Thread(target=server.serve_forever, name="webui", daemon=True).start()
