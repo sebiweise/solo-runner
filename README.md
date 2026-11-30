@@ -334,8 +334,9 @@ Example alerts: `time() - solo_runner_last_scan_timestamp_seconds > 600`
 
 A small, read-only status page, off by default. Set `WEBUI_PORT=8080`,
 publish the port on `127.0.0.1` (see the comment in `compose.yaml`) and open
-`http://localhost:8080/`, or put it behind your reverse proxy, also under a
-sub-path. Read the [Security](#security) note first: there is no login.
+it through an SSH tunnel, or put it behind your reverse proxy, also under a
+sub-path ([Getting to the web UI](#getting-to-the-web-ui)). Read the
+[Security](#security) note first: there is no login.
 
 - **Overview**: slots and what each runner does (registering, waiting for its
   job, running which job, for how long), waiting jobs per repo, the API rate
@@ -362,6 +363,52 @@ errors are in `docker logs`. The web UI needs no Docker socket, volume or
 extra permission: everything comes from the dispatcher itself. The JSON
 behind it is at `/api/status`, `/api/history`, `/api/checks`, `/api/config`
 and `/api/logs` (`/api/logs/stream` for server-sent events), for scripts.
+
+### Getting to the web UI
+
+The web UI has no login, so do not publish its port to the network. Two ways
+to reach it from your own computer:
+
+**SSH tunnel** (nothing else to run, nothing open but SSH). Publish the port
+on the server's loopback address only, as in `compose.yaml`:
+
+```yaml
+    ports:
+      - "127.0.0.1:8080:8080"
+```
+
+and forward a local port to it over SSH, from your computer:
+
+```bash
+ssh -N -L 8080:127.0.0.1:8080 you@server
+```
+
+Open `http://localhost:8080/` while the command runs; `Ctrl+C` closes the
+tunnel. `127.0.0.1` in the command is the server's own loopback address, as
+seen from the server. If port 8080 is taken on your computer, pick another
+local port (`-L 18080:127.0.0.1:8080`, then `http://localhost:18080/`). This
+works with the OpenSSH client of Linux, macOS and Windows 10/11; in PuTTY it
+is *Connection → SSH → Tunnels* (source port `8080`, destination
+`127.0.0.1:8080`). For a shorter command, add the forward to `~/.ssh/config`:
+
+```
+Host solo-runner
+    HostName server.example.com
+    User you
+    LocalForward 8080 127.0.0.1:8080
+```
+
+and run `ssh -N solo-runner`. SSH does the authentication (your key) and the
+encryption; whoever can log in to the server can see the web UI, nobody else.
+
+**Reverse proxy with a password** (always on, also from a phone): put HTTPS
+and a login in front. [`examples/webui-caddy`](examples/webui-caddy) is a
+complete Compose file with [Caddy](https://caddyserver.com): basic auth (or a
+login service such as tinyauth or Authelia), a certificate from Let's
+Encrypt or for the LAN, and no port of solo-runner published.
+
+Neither keeps jobs out: they reach the web UI on `localhost` in the container
+(see [Security](#security)).
 
 ## Several hosts and scale set mode (experimental)
 

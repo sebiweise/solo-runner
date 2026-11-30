@@ -6,6 +6,12 @@ releases.
 
 ## [Unreleased]
 
+### Added
+
+- README, "Getting to the web UI": how to reach the web UI through an SSH
+  tunnel, and `examples/webui-caddy`, a Compose file that puts it behind
+  Caddy with HTTPS and a password.
+
 ## [0.4.0] - 2026-11-30
 
 ### Added

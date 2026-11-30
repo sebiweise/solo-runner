@@ -1,0 +1,46 @@
+# solo-runner with its web UI behind Caddy (HTTPS + password). See README.md
+# in this folder:
+#   cp ../../.env.example .env            # fill in GITHUB_TOKEN etc.
+#   cp caddy.env.example caddy.env        # address, user, password hash
+#   docker compose up -d
+# Read the "Security" section of the main README first: the proxy keeps
+# others out, but jobs reach the web UI on localhost without a password.
+services:
+  solo-runner:
+    image: ghcr.io/sebiweise/solo-runner:0.4
+    restart: unless-stopped
+    stop_grace_period: 30s
+    env_file: .env
+    environment:
+      # Overrides .env. No `ports:`: only Caddy reaches the web UI, over the
+      # project's network.
+      WEBUI_PORT: "8080"
+    volumes:
+      - toolcache:/opt/hostedtoolcache
+    logging:
+      driver: json-file
+      options:
+        max-size: "10m"
+        max-file: "3"
+
+  caddy:
+    image: caddy:2-alpine
+    restart: unless-stopped
+    env_file: caddy.env
+    ports:
+      # 443 serves the web UI; 80 redirects to it and answers Let's Encrypt.
+      # To keep it in the LAN, publish on the host's LAN address only,
+      # e.g. "192.168.1.10:443:443".
+      - "80:80"
+      - "443:443"
+    volumes:
+      - ./Caddyfile:/etc/caddy/Caddyfile:ro
+      - caddy_data:/data
+      - caddy_config:/config
+    depends_on:
+      - solo-runner
+
+volumes:
+  toolcache:
+  caddy_data:
+  caddy_config:

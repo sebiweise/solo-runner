@@ -1,0 +1,29 @@
+# The solo-runner web UI behind Caddy: HTTPS and a password.
+# Values come from caddy.env (see caddy.env.example).
+
+{$SITE_ADDRESS} {
+	# "internal": a certificate from Caddy's own CA (LAN, no public DNS; the
+	# browser warns until you trust Caddy's root certificate). An e-mail
+	# address instead: a Let's Encrypt certificate for a public domain.
+	tls {$TLS_MODE}
+
+	basic_auth {
+		{$WEBUI_USER} {$WEBUI_PASSWORD_HASH}
+	}
+
+	# Instead of basic_auth, a login service such as tinyauth or Authelia;
+	# take the address and uri from its documentation for Caddy:
+	# forward_auth <service>:<port> {
+	# 	uri <its Caddy endpoint>
+	# }
+
+	reverse_proxy solo-runner:8080 {
+		# The live log is a server-sent event stream: pass every line on at once.
+		flush_interval -1
+	}
+
+	header {
+		Strict-Transport-Security "max-age=31536000"
+		-Server
+	}
+}

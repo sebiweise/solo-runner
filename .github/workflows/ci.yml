@@ -56,6 +56,50 @@ jobs:
       - run: npm test
       - run: npm run build
 
+  # The Caddy example (examples/webui-caddy) starts, keeps strangers out and
+  # passes the live log through. It runs the published image; GITHUB_API_URL
+  # points nowhere, so no request reaches GitHub (the web UI starts anyway).
+  example-webui-caddy:
+    runs-on: ubuntu-latest
+    defaults:
+      run:
+        working-directory: examples/webui-caddy
+    steps:
+      - uses: actions/checkout@v7
+      - name: Configure
+        run: |
+          printf 'GITHUB_TOKEN=ci\nGITHUB_API_URL=http://127.0.0.1:9\nPOLL_INTERVAL=5\n' > .env
+          cp caddy.env.example caddy.env
+          hash=$(docker run --rm caddy:2-alpine caddy hash-password --plaintext ci-password)
+          sed -i -e "s|^WEBUI_PASSWORD_HASH=.*|WEBUI_PASSWORD_HASH='${hash}'|" \
+                 -e "s|^SITE_ADDRESS=.*|SITE_ADDRESS=localhost|" caddy.env
+          docker compose config -q
+      - name: Start
+        run: docker compose up -d --wait --wait-timeout 120
+      - name: Check
+        run: |
+          url=https://localhost
+          for _ in $(seq 30); do
+            code=$(curl -sk -o /dev/null -w '%{http_code}' -u admin:ci-password "$url/api/status") || true
+            [ "$code" = 200 ] && break
+            sleep 2
+          done
+          [ "$code" = 200 ] || { echo "web UI not reachable through Caddy: $code"; exit 1; }
+          # No password, a wrong one: refused.
+          [ "$(curl -sk -o /dev/null -w '%{http_code}' "$url/api/status")" = 401 ]
+          [ "$(curl -sk -o /dev/null -w '%{http_code}' -u admin:wrong "$url/api/status")" = 401 ]
+          # The page and the live log stream come through.
+          page=$(curl -skf -u admin:ci-password "$url/")
+          grep -q '<div id="app">' <<< "$page"
+          curl -sk -u admin:ci-password --max-time 5 "$url/api/logs/stream" | head -c 2000 > stream.txt || true
+          grep -q '^retry: 3000' stream.txt && grep -q '^data: ' stream.txt
+      - name: Logs
+        if: failure()
+        run: docker compose logs
+      - name: Stop
+        if: always()
+        run: docker compose down -v
+
   image:
     runs-on: ubuntu-latest
     steps:
