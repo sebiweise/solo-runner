@@ -6,6 +6,8 @@ releases.
 
 ## [Unreleased]
 
+## [0.4.1] - 2026-11-30
+
 ### Added
 
 - README, "Getting to the web UI": how to reach the web UI through an SSH
