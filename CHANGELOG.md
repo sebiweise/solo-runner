@@ -6,6 +6,8 @@ releases.
 
 ## [Unreleased]
 
+## [0.4.0] - 2026-11-30
+
 ### Added
 
 - A read-only web UI, off by default: set `WEBUI_PORT`. It shows the slots and
