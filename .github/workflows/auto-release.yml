@@ -1,16 +1,27 @@
 name: Auto release
 
-# GitHub stops handing jobs to runners that are too old, so every merged bump
-# of the runner base image is published right away as the next patch version.
-# Bumps of the docker compose plugin and the GitHub CLI (update-tools.yml) are
-# released the same way, so the image never lags behind what it was tested with.
+# Two kinds of merges on main publish a release without anyone running
+# release.yml by hand:
+#
+# - A release pull request that raises __version__ in solo_runner/__init__.py
+#   (CLAUDE.md, "Release process") is released as exactly that version.
+# - GitHub stops handing jobs to runners that are too old, so every merged bump
+#   of the runner base image is published right away as the next patch
+#   version. Bumps of the docker compose plugin and the GitHub CLI
+#   (update-tools.yml) are released the same way, so the image never lags
+#   behind what it was tested with.
 on:
   push:
     branches: [main]
-    paths: [Dockerfile]
+    paths: [Dockerfile, solo_runner/__init__.py]
 
 permissions:
   contents: read
+
+# Two merges in quick succession must not both compute the same next version.
+concurrency:
+  group: auto-release
+  cancel-in-progress: false
 
 jobs:
   check:
@@ -23,14 +34,44 @@ jobs:
           fetch-depth: 0
       - id: next
         run: |
+          last=$(git tag --list 'v*.*.*' --sort=-v:refname | head -1)
+          read_version() { sed -nE 's/^__version__ = "([^"]*)"$/\1/p'; }
+
+          # 1. A release pull request: __version__ was raised.
+          before=$(git show HEAD^:solo_runner/__init__.py | read_version)
+          wanted=$(read_version < solo_runner/__init__.py)
+          if [ "$wanted" != "$before" ]; then
+            if ! echo "$wanted" | grep -Eq '^[0-9]+\.[0-9]+\.[0-9]+$'; then
+              echo "__version__ is not X.Y.Z: '$wanted'" >&2; exit 1
+            fi
+            if git rev-parse -q --verify "refs/tags/v$wanted" >/dev/null; then
+              echo "v$wanted is already released, nothing to do"; exit 0
+            fi
+            # The patch releases below do not raise __version__, so the
+            # highest tag can be ahead of it: a release pull request must
+            # go past that tag, or it would publish an older version as
+            # :latest.
+            if [ -n "$last" ]; then
+              newest=$(printf '%s\n%s\n' "${last#v}" "$wanted" | sort -V | tail -1)
+              if [ "$newest" != "$wanted" ]; then
+                echo "__version__ $wanted is not newer than the latest release $last;" \
+                  "set a higher version in the release pull request" >&2
+                exit 1
+              fi
+            fi
+            echo "version=$wanted" >> "$GITHUB_OUTPUT"
+            echo "release pull request: releasing $wanted (${before} -> ${wanted})"
+            exit 0
+          fi
+
+          # 2. A bump of the runner base image, compose plugin or gh.
           # Only the runner base image: the node stage builds static files only.
           pinned='^(FROM ghcr.io/actions/actions-runner|ARG COMPOSE_VERSION=|ARG GH_VERSION=)'
           before=$(git show HEAD^:Dockerfile | grep -E "$pinned" || true)
           after=$(grep -E "$pinned" Dockerfile)
           if [ "$before" = "$after" ]; then
-            echo "base image, compose plugin and gh unchanged, nothing to release"; exit 0
+            echo "version, base image, compose plugin and gh unchanged, nothing to release"; exit 0
           fi
-          last=$(git tag --list 'v*.*.*' --sort=-v:refname | head -1)
           if [ -z "$last" ]; then
             echo "no release yet, nothing to bump"; exit 0
           fi

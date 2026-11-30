@@ -48,7 +48,8 @@ compose.yaml, .env.example   what users copy to their host
 .github/workflows/
   ci.yml                ruff, hadolint, pytest (3.10/3.12/3.13), image build + smoke test, Trivy (report only)
   release.yml           build amd64+arm64, push to GHCR, cosign sign, SBOM, GitHub release + tag
-  auto-release.yml      on a merged base-image, compose or gh bump in Dockerfile: release next patch version
+  auto-release.yml      on a merged __version__ raise: release it; on a merged base-image, compose or gh
+                        bump in Dockerfile: release next patch version
   update-tools.yml      daily: pull request for a new docker compose plugin or gh release
   e2e.yml               real jobs through the image against a private test repo (skipped without secret)
 .github/dependabot.yml  runner base image (daily), GitHub Actions (weekly, grouped)
@@ -139,12 +140,17 @@ Versions follow SemVer; runner base image bumps are patch releases.
 
 1. In a PR: move the `## [Unreleased]` entries in `CHANGELOG.md` to a new
    `## [X.Y.Z] - YYYY-MM-DD` section and set `__version__` in
-   `solo_runner/__init__.py` to `X.Y.Z`. Merge it.
-2. Run the **Release** workflow (`release.yml`) via `workflow_dispatch` on
-   `main` with `version: X.Y.Z` (no leading `v`). It builds and pushes
-   `ghcr.io/sebiweise/solo-runner:X.Y.Z`, `:X.Y` and `:latest`, signs the
-   image with cosign and creates the GitHub release, which creates the tag
-   `vX.Y.Z`.
+   `solo_runner/__init__.py` to `X.Y.Z`. On a minor or major release, also
+   the `:X.Y` tag in `compose.yaml` and in the README's "Bring your own
+   runner image" example. Merge it.
+2. Merging it releases it: `auto-release.yml` sees the raised `__version__`
+   and calls the **Release** workflow (`release.yml`) with `X.Y.Z`. It builds
+   and pushes `ghcr.io/sebiweise/solo-runner:X.Y.Z`, `:X.Y` and `:latest`,
+   signs the image with cosign and creates the GitHub release, which creates
+   the tag `vX.Y.Z`. The version must be higher than the latest `v*.*.*` tag
+   (automatic patch releases do not raise `__version__`), or the run fails.
+   Running `release.yml` by hand (`workflow_dispatch`, `version: X.Y.Z`)
+   still works, e.g. to retry a failed run.
 3. Do **not** push tags yourself: tag pushes are not possible from cloud agent
    sessions, and `release.yml` creates the tag anyway.
 

@@ -58,10 +58,13 @@ write access.
 
 ## Releases
 
-Maintainers run the *Release* workflow (`release.yml`) from the Actions tab
-with the version (`X.Y.Z`, no leading `v`). It builds and signs the image and
-creates the GitHub release together with the tag `vX.Y.Z`; nobody pushes tags
-by hand. Runner base image bumps from Dependabot and docker compose plugin
+A release is a pull request that moves the *Unreleased* changelog entries to
+a new version section and raises `__version__` in `solo_runner/__init__.py`.
+Merging it starts the *Release* workflow (`release.yml`) through
+`auto-release.yml`: it builds and signs the image and creates the GitHub
+release together with the tag `vX.Y.Z`; nobody pushes tags by hand. The
+workflow can also be run from the Actions tab with the version (`X.Y.Z`, no
+leading `v`), e.g. to retry. Runner base image bumps from Dependabot and docker compose plugin
 and GitHub CLI bumps from `update-tools.yml` are released automatically as the next patch
 version. Add a line to `CHANGELOG.md` with every user-visible change.
 
