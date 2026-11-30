@@ -79,6 +79,11 @@ class GitHub:
         self._open = opener or urllib.request.urlopen
         self._etags = {}
         self._etag_lock = threading.Lock()
+        # From the headers of the last answer, for the web UI's checks.
+        self.rate_limit = {}  # limit, remaining, reset (Unix time)
+        # A fine-grained or classic PAT with an expiry date gets it in every
+        # answer ("2026-12-31 00:00:00 UTC"); "" for app tokens and PATs without one.
+        self.token_expiration = ""
 
     def request(self, method: str, path: str, body=None, cache: bool = False, bearer: str = ""):
         """Call the API. With cache=True a 304 returns the previous body (and costs no rate limit)."""
@@ -135,6 +140,21 @@ class GitHub:
             self.metrics.inc("solo_runner_github_errors_total", status="network")
 
     def _count(self, status, headers) -> None:
+        if headers:
+            expiration = headers.get("github-authentication-token-expiration")
+            if expiration:
+                self.token_expiration = str(expiration)
+            limits = {
+                key: int(value)
+                for key, value in (
+                    ("limit", headers.get("X-RateLimit-Limit")),
+                    ("remaining", headers.get("X-RateLimit-Remaining")),
+                    ("reset", headers.get("X-RateLimit-Reset")),
+                )
+                if value is not None and str(value).isdigit()
+            }
+            if limits:
+                self.rate_limit = limits
         if not self.metrics:
             return
         self.metrics.inc("solo_runner_github_requests_total", status=str(status))

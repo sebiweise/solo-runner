@@ -73,6 +73,33 @@ def test_metrics_port():
         load({"GITHUB_TOKEN": "t", "METRICS_PORT": "70000"})
 
 
+def test_webui_settings():
+    config = load({"GITHUB_TOKEN": "t"})
+    assert (config.webui_port, config.webui_addr, config.webui_log_lines) == (0, "0.0.0.0", 2000)
+    config = load({"GITHUB_TOKEN": "t", "WEBUI_PORT": "8080", "WEBUI_ADDR": "127.0.0.1", "WEBUI_LOG_LINES": "500"})
+    assert (config.webui_port, config.webui_addr, config.webui_log_lines) == (8080, "127.0.0.1", 500)
+
+
+@pytest.mark.parametrize(
+    "extra, message",
+    [
+        ({"WEBUI_PORT": "70000"}, "WEBUI_PORT must be at most 65535"),
+        ({"WEBUI_PORT": "web"}, "WEBUI_PORT must be a whole number"),
+        ({"WEBUI_PORT": "9464", "METRICS_PORT": "9464"}, "WEBUI_PORT and METRICS_PORT must differ"),
+        ({"WEBUI_LOG_LINES": "10"}, "WEBUI_LOG_LINES must be at least 100"),
+        ({"WEBUI_LOG_LINES": "1000000"}, "WEBUI_LOG_LINES must be at most 100000"),
+    ],
+)
+def test_webui_invalid(extra, message):
+    with pytest.raises(ConfigError, match=message):
+        load({"GITHUB_TOKEN": "t", **extra})
+
+
+def test_settings_from_env_are_recorded_before_secrets_are_removed():
+    config = load({"GITHUB_TOKEN": "t", "MAX_CONCURRENT": "2", "LABELS": ""})
+    assert config.from_env == {"GITHUB_TOKEN", "MAX_CONCURRENT"}
+
+
 CONFIG_FILE = """\
 repos:
   me/heavy:

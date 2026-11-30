@@ -6,8 +6,29 @@ updates:
     directory: /
     schedule:
       interval: daily
+    # The Dockerfile's other FROM, node:<major>-alpine, only builds the web UI's
+    # static files; its major tag picks up patches on every build.
+    ignore:
+      - dependency-name: node
     commit-message:
       prefix: "deps(runner)"
+  # The web UI's frontend (build-time only; nothing of it runs in the image
+  # except the bundled static files).
+  - package-ecosystem: npm
+    directory: /web
+    schedule:
+      interval: weekly
+      day: monday
+      time: "06:00"
+      timezone: Europe/Berlin
+    cooldown:
+      default-days: 7
+    labels: [dependencies]
+    groups:
+      web:
+        patterns: ["*"]
+    commit-message:
+      prefix: "deps(web)"
   - package-ecosystem: github-actions
     directory: /
     schedule:

@@ -1,6 +1,16 @@
 # syntax=docker/dockerfile:1
 # solo-runner: the official runner image plus the dispatcher.
-#
+
+# The web UI's frontend (web/), built once to static files: Node is needed
+# here only, not in the image. The files are the same on every architecture,
+# so this stage runs natively on the build machine.
+FROM --platform=$BUILDPLATFORM node:26-alpine AS web
+WORKDIR /web
+COPY web/package.json web/package-lock.json ./
+RUN npm ci --no-audit --no-fund
+COPY web/ ./
+RUN npm run build -- --outDir /web/dist
+
 # Dependabot bumps the runner version below, and every merged bump is
 # released as a new patch version (.github/workflows/auto-release.yml):
 # GitHub stops handing jobs to runners that fall too far behind.
@@ -57,6 +67,8 @@ RUN apt-get update \
     && rm -rf /home/runner/k8s /home/runner/k8s-novolume
 
 COPY solo_runner /opt/solo-runner/solo_runner
+# Served by solo_runner/webui when WEBUI_PORT is set.
+COPY --from=web /web/dist /opt/solo-runner/solo_runner/webui/static
 
 # actions/setup-node and friends install here; mount a volume to keep it.
 ENV SOLO_RUNNER_VERSION=${VERSION} \

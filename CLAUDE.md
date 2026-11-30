@@ -34,9 +34,16 @@ solo_runner/            the dispatcher, Python standard library only
   appauth.py            GitHub App JWT: own PEM/DER parser + RS256, no `cryptography`
   log.py                text or JSON lines; passthrough() for the runner's own output
   metrics.py            optional Prometheus /metrics on METRICS_PORT; every metric is declared in DEFINITIONS
+  webui/                optional read-only web UI on WEBUI_PORT (no login)
+    __init__.py         HTTP server: JSON API under /api/, SSE log stream, static files, CSP headers
+    state.py            the API's JSON, read from the dispatcher (mirrored in web/src/api.ts)
+    checks.py           health/config checks (token expiry, permissions, disk, docker socket, ...)
+    static/             the built frontend (gitignored; the Dockerfile builds it from web/)
+web/                    frontend: Preact + TypeScript + Vite, build-time only (npm), mock API in mock/
 tests/                  pytest, no network; conftest.py puts the repo on sys.path
 e2e/                    workflow the E2E test dispatches in the test repo
-Dockerfile              ghcr.io/actions/actions-runner + python3, tini, libatomic1, docker compose plugin, gh
+Dockerfile              node stage builds web/; then ghcr.io/actions/actions-runner + python3, tini,
+                        libatomic1, docker compose plugin, gh, the built web UI
 compose.yaml, .env.example   what users copy to their host
 .github/workflows/
   ci.yml                ruff, hadolint, pytest (3.10/3.12/3.13), image build + smoke test, Trivy (report only)
@@ -91,6 +98,8 @@ ruff format --check .
 - Tests must not touch the network. Use the fakes in the existing tests
   (a fake `GitHub` object or an `opener` passed to `GitHub(...)`) and
   `tmp_path` for directories.
+- When `web/` changes: `cd web && npm ci && npm run typecheck && npm test &&
+  npm run build` (CI job `web` runs the same).
 - When the Dockerfile changes and Docker is available, also run
   `docker build -t solo-runner:dev .`; the CI smoke test expects exit code 2
   and a message naming `GITHUB_TOKEN` when started without a token.
@@ -99,7 +108,11 @@ ruff format --check .
 
 - **Standard library only** in `solo_runner/`, Python 3.10 or later. No
   `pip install` at runtime, no new entries in `dependencies`. Tests may use
-  pytest only.
+  pytest only. The frontend in `web/` may use npm packages, but they end up
+  only as bundled static files; Node is never in the final image.
+- **The web UI stays read-only** (GET only) as long as it has no login: jobs
+  reach it on `localhost`. Never put a secret into an API answer; the
+  frontend uses no inline scripts or styles (the CSP forbids them).
 - **Language**: code, comments, README, CHANGELOG, commits and PRs in English.
 - **Branch + PR**, never commit to `main` directly. One topic per PR.
 - **CHANGELOG.md**: one line under `## [Unreleased]` for every user-visible
@@ -135,8 +148,9 @@ Versions follow SemVer; runner base image bumps are patch releases.
 3. Do **not** push tags yourself: tag pushes are not possible from cloud agent
    sessions, and `release.yml` creates the tag anyway.
 
-Automatic patch releases: when a Dependabot bump of the `FROM` line in the
-`Dockerfile` is merged, `auto-release.yml` takes the highest `v*.*.*` tag,
+Automatic patch releases: when a Dependabot bump of the runner `FROM` line in
+the `Dockerfile` is merged (not the `node` build stage, which Dependabot
+ignores), `auto-release.yml` takes the highest `v*.*.*` tag,
 increments the patch number and calls `release.yml`. These releases do not
 update `CHANGELOG.md` or `__version__`; the image version comes from the
 `VERSION` build argument (`SOLO_RUNNER_VERSION` at runtime, used in the

@@ -23,7 +23,8 @@ jobs:
           fetch-depth: 0
       - id: next
         run: |
-          pinned='^(FROM |ARG COMPOSE_VERSION=|ARG GH_VERSION=)'
+          # Only the runner base image: the node stage builds static files only.
+          pinned='^(FROM ghcr.io/actions/actions-runner|ARG COMPOSE_VERSION=|ARG GH_VERSION=)'
           before=$(git show HEAD^:Dockerfile | grep -E "$pinned" || true)
           after=$(grep -E "$pinned" Dockerfile)
           if [ "$before" = "$after" ]; then

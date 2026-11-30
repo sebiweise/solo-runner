@@ -1,0 +1,21 @@
+{
+  "name": "solo-runner-webui",
+  "private": true,
+  "type": "module",
+  "description": "Frontend of the solo-runner web UI; built into solo_runner/webui/static",
+  "scripts": {
+    "dev": "vite",
+    "build": "tsc --noEmit && vite build",
+    "typecheck": "tsc --noEmit",
+    "test": "vitest run"
+  },
+  "dependencies": {
+    "preact": "^11.2.0"
+  },
+  "devDependencies": {
+    "@types/node": "^24.19.4",
+    "typescript": "^7.0.2",
+    "vite": "^8.4.0",
+    "vitest": "^5.1.2"
+  }
+}

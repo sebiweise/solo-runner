@@ -14,10 +14,12 @@ rate limit.
 """
 
 import calendar
+import collections
 import contextlib
 import fnmatch
 import os
 import queue
+import re
 import shutil
 import signal
 import subprocess
@@ -38,6 +40,11 @@ SCAN_TIMEOUT = 120
 # if longer); otherwise the watchdog ends the process so Docker restarts it.
 STALL_AFTER = 600
 _RUNNER_STATE = {".runner", ".credentials", ".credentials_rsaparams"}
+# What run.sh prints when a job ends ("Job build completed with result: Succeeded").
+_JOB_RESULT = re.compile(r"Job (.+?) completed with result: (\w+)")
+# Finished runners the web UI lists, and recent runner errors it shows.
+HISTORY_SIZE = 100
+ERRORS_KEPT = 20
 
 
 def job_matches(job_labels, config: Config, repo: str = None) -> bool:
@@ -200,14 +207,51 @@ def prepare_runner_copy(runner_dir: str, target: str) -> None:
 class Slot:
     """One running (or starting) JIT runner."""
 
-    def __init__(self, index: int, repo: str):
+    def __init__(self, index: int, repo: str, queued_at: str = ""):
         self.index = index
         self.repo = repo
+        self.queued_at = queued_at  # created_at of the job that made us start it, if known
         self.name = ""
         self.runner_id = None
         self.got_job = threading.Event()
         self.process = None
         self.thread = None
+        self.started_at = time.time()
+        self.job_started_at = None
+        self.job = ""  # name from "Running job: <name>"
+        self.result = ""  # from "Job <name> completed with result: <result>"
+        self.outcome = ""  # idle, stopped or error; else the job's result
+
+    def info(self) -> dict:
+        """What the web UI shows about this slot."""
+        if self.got_job.is_set():
+            state = "running"
+        elif self.runner_id is not None:
+            state = "waiting"
+        else:
+            state = "registering"
+        return {
+            "index": self.index,
+            "repo": self.repo,
+            "runner": self.name,
+            "state": state,
+            "started_at": self.started_at,
+            "job_started_at": self.job_started_at,
+            "job": self.job,
+            "queued_at": self.queued_at,
+        }
+
+    def watch(self, line: str) -> bool:
+        """Note what a line of runner output says; True when it marks the job's start."""
+        if "Running job:" in line and not self.got_job.is_set():
+            self.job = line.split("Running job:", 1)[1].strip()
+            self.job_started_at = time.time()
+            self.got_job.set()
+            return True
+        match = _JOB_RESULT.search(line)
+        if match:
+            self.result = match.group(2).lower()
+        return False
 
 
 class Dispatcher:
@@ -240,6 +284,13 @@ class Dispatcher:
         self._last_round = time.monotonic()  # end of the main loop's last round
         self._exit = os._exit  # replaced in tests
         self._stall_logged = False
+        # For the web UI: what happened, not only what is happening now.
+        self.started_at = time.time()
+        self.history = collections.deque(maxlen=HISTORY_SIZE)  # finished slots, newest last
+        self.runner_errors = collections.deque(maxlen=ERRORS_KEPT)  # (time, repo, message)
+        self.repo_errors = {}  # repo -> (time, message) of its last failed scan, until it answers again
+        self.mismatched = []  # queued jobs not taken because of their labels, from the last scan
+        self.heartbeat_state = {}  # at, ok, error of the last heartbeat
 
     # --- repos ------------------------------------------------------------
 
@@ -294,8 +345,10 @@ class Dispatcher:
             req = urllib.request.Request(self.config.heartbeat_url, headers={"User-Agent": "solo-runner"})
             with urllib.request.urlopen(req, timeout=10):
                 pass
+            self.heartbeat_state = {"at": time.time(), "ok": True, "error": ""}
         except (urllib.error.URLError, OSError) as err:
             log(f"heartbeat failed: {err}")
+            self.heartbeat_state = {"at": time.time(), "ok": False, "error": str(err)}
 
     # --- scanning ---------------------------------------------------------
 
@@ -347,12 +400,15 @@ class Dispatcher:
             found = results.get(repo)
             if found is None:
                 log(f"{repo}: no answer within {self.scan_timeout}s")
+                self.repo_errors[repo] = (time.time(), f"no answer within {self.scan_timeout}s")
                 ok = False
                 continue
             if isinstance(found, Exception):
                 log(f"{repo}: {describe(found)}")
+                self.repo_errors[repo] = (time.time(), describe(found))
                 ok = False
                 continue
+            self.repo_errors.pop(repo, None)
             for job in found:
                 if job_matches(job["labels"], self.config, repo):
                     jobs.append(job)
@@ -371,12 +427,21 @@ class Dispatcher:
         # Without this, a job whose runs-on does not fit stays "Queued" in
         # GitHub while solo-runner logs nothing at all. Each job is named once,
         # not on every scan.
-        seen = set()
+        seen, current = set(), []
         for job in jobs:
             reason = label_mismatch(job["labels"], self.config, job["repo"])
             if not reason:
                 continue
             seen.add(job["id"])
+            current.append(
+                {
+                    "repo": job["repo"],
+                    "run": job.get("run_name", ""),
+                    "job": job.get("name", ""),
+                    "labels": list(job["labels"]),
+                    "reason": reason,
+                }
+            )
             if job["id"] in self._mismatch_logged:
                 continue
             log(
@@ -386,6 +451,11 @@ class Dispatcher:
         # Forget jobs that are no longer queued; keep all after a partial scan,
         # so a repo that did not answer is not logged again.
         self._mismatch_logged = seen if complete else self._mismatch_logged | seen
+        if complete:
+            self.mismatched = current
+        else:
+            answered = {job["repo"] for job in current}
+            self.mismatched = [job for job in self.mismatched if job["repo"] not in answered] + current
 
     # --- slots ------------------------------------------------------------
 
@@ -426,7 +496,7 @@ class Dispatcher:
 
     def start(self, job) -> Slot:
         with self._lock:
-            slot = Slot(self._free_index(), job["repo"])
+            slot = Slot(self._free_index(), job["repo"], job.get("created_at", ""))
             self._slots[slot.index] = slot
         slot.thread = threading.Thread(target=self._run_slot, args=(slot,), name=f"slot-{slot.index}", daemon=True)
         slot.thread.start()
@@ -438,9 +508,14 @@ class Dispatcher:
         except Exception as err:  # noqa: BLE001 - a slot must always be freed
             self.metrics.inc("solo_runner_runner_errors_total", repo=slot.repo)
             log(f"{slot.repo}: runner {slot.name or '(not registered)'} failed: {err}", slot=slot.index)
+            slot.outcome = "error"
+            self.runner_errors.append((time.time(), slot.repo, describe(err)))
         finally:
             with self._lock:
                 self._slots.pop(slot.index, None)
+            self.history.append(
+                dict(slot.info(), finished_at=time.time(), outcome=slot.outcome or slot.result or "finished")
+            )
             self._wake.set()
 
     def register_runner(self, slot: Slot, work: str) -> dict:
@@ -480,8 +555,7 @@ class Dispatcher:
             def pump():
                 for line in slot.process.stdout:
                     passthrough(line, slot=slot.index)
-                    if "Running job:" in line and not slot.got_job.is_set():
-                        slot.got_job.set()
+                    if slot.watch(line):
                         self.metrics.inc("solo_runner_jobs_started_total", repo=slot.repo)
 
             reader = threading.Thread(target=pump, daemon=True)
@@ -495,9 +569,11 @@ class Dispatcher:
                         slot=slot.index,
                     )
                     self.metrics.inc("solo_runner_runners_idle_total", repo=slot.repo)
+                    slot.outcome = "idle"
                     slot.process.terminate()
                     break
                 if self._stopping.wait(1):
+                    slot.outcome = "stopped"
                     break
             try:
                 slot.process.wait(timeout=30)
@@ -534,6 +610,22 @@ class Dispatcher:
         queued = self._queued
         result.extend(("solo_runner_jobs_queued", {"repo": repo}, queued.get(repo, 0)) for repo in self.repos)
         return result
+
+    # --- web UI -----------------------------------------------------------
+
+    def slots(self) -> list:
+        """The slots in use now, as dicts (Slot.info), by index."""
+        with self._lock:
+            slots = sorted(self._slots.values(), key=lambda slot: slot.index)
+        return [slot.info() for slot in slots]
+
+    def queued(self) -> dict:
+        """repo -> matching queued jobs (scale set mode: assigned jobs without a runner)."""
+        return dict(self._queued)
+
+    def last_round_at(self) -> float:
+        """Unix time at which the main loop last finished a round."""
+        return time.time() - (time.monotonic() - self._last_round)
 
     # --- cleanup ----------------------------------------------------------
 

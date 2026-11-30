@@ -39,6 +39,23 @@ jobs:
       - run: pip install --only-binary ":all:" pytest==9.2.0
       - run: pytest -q
 
+  web:
+    runs-on: ubuntu-latest
+    defaults:
+      run:
+        working-directory: web
+    steps:
+      - uses: actions/checkout@v7
+      - uses: actions/setup-node@v7
+        with:
+          node-version: 26
+          cache: npm
+          cache-dependency-path: web/package-lock.json
+      - run: npm ci --no-audit --no-fund
+      - run: npm run typecheck
+      - run: npm test
+      - run: npm run build
+
   image:
     runs-on: ubuntu-latest
     steps:
@@ -61,6 +78,9 @@ jobs:
           # The runner and the dispatcher are where the entrypoint expects them.
           docker run --rm --entrypoint sh solo-runner:ci -c \
             'test -x /home/runner/run.sh && docker compose version && gh --version && python3 -c "import solo_runner.dispatcher" && id -u'
+          # The web UI's built frontend is where solo_runner/webui serves it from.
+          docker run --rm --entrypoint sh solo-runner:ci -c \
+            'test -f /opt/solo-runner/solo_runner/webui/static/index.html && ls /opt/solo-runner/solo_runner/webui/static/assets/*.js'
       # Report only: nearly all findings are in the upstream runner image
       # (its bundled Node and .NET packages), which only a newer runner
       # release fixes; Dependabot picks that up daily.

@@ -13,7 +13,10 @@ example `compose.yaml` and the documented defaults.
 
 Known and documented, not vulnerabilities: a job on a runner with the Docker
 socket mounted has root on the host, and can read the container's
-configuration including environment variables. See the "Security" section of
+configuration including environment variables. The metrics endpoint and the
+web UI (both off by default) answer without authentication, and every job can
+read them on `localhost`, including the logs of other repos' runners; the web
+UI is read-only and never shows tokens or keys. See the "Security" section of
 the README.
 
 ## Supported versions

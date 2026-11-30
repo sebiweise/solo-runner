@@ -2,8 +2,12 @@
 
 The runner's own output is passed through unchanged, so text lines use the
 same UTC timestamp format as the runner.
+
+With the web UI on, the last lines are also kept in memory (LogBuffer), so the
+UI can show them without access to Docker's log files.
 """
 
+import collections
 import json
 import sys
 import threading
@@ -13,9 +17,50 @@ _format = "text"
 _lock = threading.Lock()
 
 
-def setup(fmt: str) -> None:
-    global _format
+class LogBuffer:
+    """The last `size` log lines, each with a sequence number, for the web UI.
+
+    Readers ask for the lines after the last number they saw; `wait` blocks
+    until a newer line exists (for the live stream).
+    """
+
+    def __init__(self, size: int):
+        self._lines = collections.deque(maxlen=size)
+        self._seq = 0
+        self._cond = threading.Condition()
+
+    def add(self, source: str, text: str, fields: dict) -> None:
+        with self._cond:
+            self._seq += 1
+            self._lines.append(
+                {"seq": self._seq, "time": time.time(), "source": source, "text": text, "fields": fields}
+            )
+            self._cond.notify_all()
+
+    @property
+    def last_seq(self) -> int:
+        with self._cond:
+            return self._seq
+
+    def since(self, seq: int = 0, limit: int = 0) -> list:
+        """Lines with a sequence number above seq, oldest first; the newest `limit` if set."""
+        with self._cond:
+            lines = [line for line in self._lines if line["seq"] > seq]
+        return lines[-limit:] if limit else lines
+
+    def wait(self, seq: int, timeout: float) -> bool:
+        """True as soon as a line newer than seq exists, False after timeout."""
+        with self._cond:
+            return self._cond.wait_for(lambda: self._seq > seq, timeout)
+
+
+buffer = None  # LogBuffer while the web UI is on
+
+
+def setup(fmt: str, buffer_lines: int = 0) -> None:
+    global _format, buffer
     _format = fmt
+    buffer = LogBuffer(buffer_lines) if buffer_lines else None
 
 
 def log(message: str, **fields) -> None:
@@ -28,6 +73,8 @@ def log(message: str, **fields) -> None:
             extra = "".join(f" {key}={value}" for key, value in fields.items())
             sys.stdout.write(f"{time.strftime('%Y-%m-%d %H:%M:%SZ', now)} {message}{extra}\n")
         sys.stdout.flush()
+    if buffer is not None:
+        buffer.add("dispatcher", message, {key: str(value) for key, value in fields.items()})
 
 
 def passthrough(line: str, **fields) -> None:
@@ -38,3 +85,5 @@ def passthrough(line: str, **fields) -> None:
         else:
             sys.stdout.write(line if line.endswith("\n") else line + "\n")
         sys.stdout.flush()
+    if buffer is not None:
+        buffer.add("runner", line.rstrip("\n"), {key: str(value) for key, value in fields.items()})

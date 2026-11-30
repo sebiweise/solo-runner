@@ -245,6 +245,9 @@ class ScaleSetDispatcher(Dispatcher):
         now = time.monotonic()
         return all(now - listener.healthy_at < HEALTHY_WITHIN for listener in self.listeners.values())
 
+    def queued(self) -> dict:
+        return {repo: listener.counts()[0] for repo, listener in list(self.listeners.items())}
+
     def _gauges(self):
         result = super()._gauges()
         queued = {repo: listener.counts()[0] for repo, listener in list(self.listeners.items())}
@@ -286,6 +289,7 @@ class ScaleSetDispatcher(Dispatcher):
                     self.heartbeat()
             except (GitHubError, OSError, KeyError, ValueError) as err:
                 log(f"error: {err}")
+            self._last_round = time.monotonic()  # no watchdog here; the web UI shows it
             self._wake.wait(cfg.poll_interval)
             self._wake.clear()
         deadline = time.monotonic() + 30

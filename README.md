@@ -57,6 +57,7 @@ The step-by-step flow is in [How it works](#how-it-works).
 - [PAT or GitHub App](#pat-or-github-app)
 - [Jobs that use Docker](#jobs-that-use-docker)
 - [Monitoring](#monitoring)
+- [Web UI](#web-ui)
 - [Several hosts and scale set mode (experimental)](#several-hosts-and-scale-set-mode-experimental)
 - [Bring your own runner image](#bring-your-own-runner-image)
 - [How it works](#how-it-works)
@@ -94,6 +95,20 @@ you trust before you start.
   job names or logs. Publish the port on `127.0.0.1` or a private network only
   (`127.0.0.1:9464:9464`), and leave `METRICS_PORT` unset if one repo must not
   learn the names of the others.
+- **The web UI has no login and is readable by every job.** With
+  `WEBUI_PORT` set, the dispatcher serves a read-only web UI without
+  authentication. Like the metrics, any job can read it on `localhost`, and
+  so can anything that reaches the published port. It shows more than the
+  metrics: the names of all served repos, queued job and workflow names, the
+  dispatcher's log and the runners' console output (job names and results;
+  not the output of job steps, which only GitHub has), the effective settings
+  and the host's free disk space and memory. Tokens, the private key and the
+  `HEARTBEAT_URL` are never shown. Publish the port on `127.0.0.1` only and
+  put a reverse proxy with authentication in front (Caddy, Traefik or nginx
+  with basic auth, tinyauth, Authelia, ...); leave `WEBUI_PORT` unset if one
+  repo must not see the logs of another. A proxy does not protect against
+  jobs, which reach the port directly. Nothing in the web UI can change
+  anything: it only answers `GET` requests.
 - **Shared tool cache.** The optional `toolcache` volume is shared between
   repos. Leave it out if one repo must not see what another one installed.
 - **The config file is readable by jobs.** A `CONFIG_FILE` mounted into the
@@ -163,6 +178,9 @@ with the `_FILE` suffix (`GITHUB_TOKEN_FILE`, `GITHUB_APP_PRIVATE_KEY_FILE`).
 | `HEARTBEAT_URL` | – | URL fetched after each successful scan, at most once a minute. |
 | `METRICS_PORT` | – | Serve Prometheus metrics on this port at `/metrics`. Off when unset. See [Monitoring](#monitoring). |
 | `METRICS_ADDR` | `0.0.0.0` | Address the metrics endpoint listens on inside the container. |
+| `WEBUI_PORT` | – | Serve the read-only [web UI](#web-ui) on this port. Off when unset. No login: read [Security](#security) first. |
+| `WEBUI_ADDR` | `0.0.0.0` | Address the web UI listens on inside the container. |
+| `WEBUI_LOG_LINES` | `2000` | Log lines the web UI keeps in memory (100 to 100000). |
 | `LOG_FORMAT` | `text` | `text` or `json` (one object per line, runner output included). |
 | `RUNNER_TRACE` | `false` | Also log the runner's internal trace (`[RUNNER ...]`/`[WORKER ...]` lines, thousands per job). For debugging the runner itself. |
 | `RUNNER_NAME_PREFIX` | `solo-runner` | Runner names are `<prefix>-<repo>-<time>-<slot>`. Give each host its own prefix if several run against the same repos. |
@@ -312,6 +330,39 @@ Example alerts: `time() - solo_runner_last_scan_timestamp_seconds > 600`
 `histogram_quantile(0.9, rate(solo_runner_job_wait_seconds_bucket[1h])) > 1800`
 (jobs wait long: raise `MAX_CONCURRENT`).
 
+## Web UI
+
+A small, read-only status page, off by default. Set `WEBUI_PORT=8080`,
+publish the port on `127.0.0.1` (see the comment in `compose.yaml`) and open
+`http://localhost:8080/`, or put it behind your reverse proxy, also under a
+sub-path. Read the [Security](#security) note first: there is no login.
+
+- **Overview**: slots and what each runner does (registering, waiting for its
+  job, running which job, for how long), waiting jobs per repo, the API rate
+  limit, the last full scan, free disk space and memory, and the current
+  problems.
+- **Repos**: every served repo with its runner labels, its limit from the
+  config file, waiting, running, finished and idle runners, and whether it
+  answers; queued jobs that are not taken because of their labels, with the
+  reason; public repos that were skipped.
+- **History**: the last 100 finished runners with the job's result
+  (succeeded, failed, canceled, no job), how long the job waited and ran.
+- **Logs**: the dispatcher's log and the runners' output, live, with a filter
+  by text, source and slot, and a download. Only the last `WEBUI_LOG_LINES`
+  lines since the container started; older ones are in `docker logs`.
+- **Health**: checks for what is valid but wrong or about to break: a token
+  that expires within 14 days, repos that do not answer, runners that fail to
+  register (missing permission), queued jobs nobody takes, config file
+  entries that match no repo, a failing heartbeat, a stuck main loop, a
+  Docker socket the runner user cannot use, a disk that is getting full.
+  Below them the effective settings (secrets hidden) and where each came from.
+
+Invalid settings still stop solo-runner before the web UI starts; those
+errors are in `docker logs`. The web UI needs no Docker socket, volume or
+extra permission: everything comes from the dispatcher itself. The JSON
+behind it is at `/api/status`, `/api/history`, `/api/checks`, `/api/config`
+and `/api/logs` (`/api/logs/stream` for server-sent events), for scripts.
+
 ## Several hosts and scale set mode (experimental)
 
 In the default mode (`MODE=poll`), every host sees the same queued jobs. Two
@@ -422,6 +473,17 @@ pip install pytest ruff
 pytest -q
 ruff check . && ruff format --check .
 docker build -t solo-runner:dev .
+```
+
+The web UI's frontend is in `web/` (Preact, TypeScript, Vite; build-time
+only, the image contains just the built files):
+
+```bash
+cd web
+npm ci
+npm run dev        # with made-up data from web/mock/
+SOLO_RUNNER_URL=http://localhost:8080 npm run dev   # against a running solo-runner
+npm run typecheck && npm test && npm run build      # build: into solo_runner/webui/static
 ```
 
 An end-to-end test runs real jobs through the image against a private test

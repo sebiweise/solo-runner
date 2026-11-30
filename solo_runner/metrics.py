@@ -99,6 +99,13 @@ class Metrics:
         with self._lock:
             return self._values.get(self._key(name, labels), 0)
 
+    def series(self, name: str) -> list:
+        """(labels dict, value) of every series of one counter or gauge (for the web UI)."""
+        if name not in DEFINITIONS:
+            raise KeyError(f"undefined metric {name}")
+        with self._lock:
+            return [(dict(labels), value) for (key, labels), value in self._values.items() if key == name]
+
     def render(self) -> str:
         series = {}
         with self._lock:

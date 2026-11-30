@@ -4,3 +4,7 @@ __pycache__/
 .ruff_cache/
 .env
 *.pem
+
+# The built web UI (web/ -> npm run build); the image builds its own.
+solo_runner/webui/static/
+node_modules/

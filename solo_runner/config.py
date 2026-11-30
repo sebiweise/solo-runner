@@ -64,6 +64,10 @@ class Config:
     config_file: str = ""
     repo_settings: list = field(default_factory=list)  # RepoSettings, first match wins
     mode: str = "poll"  # poll (REST API) or scaleset (experimental, runner scale sets)
+    webui_port: int = 0  # 0 = no web UI
+    webui_addr: str = "0.0.0.0"
+    webui_log_lines: int = 2000
+    from_env: set = field(default_factory=set)  # settings given in the environment (not defaults), for the web UI
 
     @property
     def default_labels(self) -> list:
@@ -93,6 +97,42 @@ class Config:
         """The repo's own limit, or None if only MAX_CONCURRENT applies."""
         entry = self.settings_for(repo)
         return entry.max_concurrent if entry is not None else None
+
+
+# Every environment variable load() reads; the web UI lists them.
+SETTINGS = (
+    "GITHUB_TOKEN",
+    "GITHUB_TOKEN_FILE",
+    "ACCESS_TOKEN",
+    "ACCESS_TOKEN_FILE",
+    "GITHUB_APP_ID",
+    "GITHUB_APP_PRIVATE_KEY",
+    "GITHUB_APP_PRIVATE_KEY_FILE",
+    "GITHUB_APP_INSTALLATION_ID",
+    "REPOS",
+    "REPO_EXCLUDE",
+    "ALLOW_PUBLIC_REPOS",
+    "LABELS",
+    "MAX_CONCURRENT",
+    "POLL_INTERVAL",
+    "IDLE_TIMEOUT",
+    "DISCOVERY_INTERVAL",
+    "RUNNER_NAME_PREFIX",
+    "WORK_DIR",
+    "RUNNER_DIR",
+    "SLOTS_DIR",
+    "HEARTBEAT_URL",
+    "METRICS_PORT",
+    "METRICS_ADDR",
+    "LOG_FORMAT",
+    "RUNNER_TRACE",
+    "MODE",
+    "GITHUB_API_URL",
+    "CONFIG_FILE",
+    "WEBUI_PORT",
+    "WEBUI_ADDR",
+    "WEBUI_LOG_LINES",
+)
 
 
 def _secret(env, name: str) -> str:
@@ -204,6 +244,8 @@ def load(env=None) -> Config:
     so the runner and every job step it starts do not inherit them."""
     env = os.environ if env is None else env
     config = Config()
+    # Before the secrets are popped: the web UI shows which settings were given.
+    config.from_env = {name for name in SETTINGS if str(env.get(name, "")).strip()}
 
     # GITHUB_TOKEN is the documented name; ACCESS_TOKEN keeps the
     # myoung34/github-runner name working for people coming from there.
@@ -248,6 +290,15 @@ def load(env=None) -> Config:
     config.mode = env.get("MODE", "").strip().lower() or "poll"
     if config.mode not in ("poll", "scaleset"):
         raise ConfigError(f"MODE must be poll or scaleset, got {config.mode!r}")
+    config.webui_port = _int(env, "WEBUI_PORT", 0, 0)
+    if config.webui_port > 65535:
+        raise ConfigError(f"WEBUI_PORT must be at most 65535, got {config.webui_port}")
+    if config.webui_port and config.webui_port == config.metrics_port:
+        raise ConfigError(f"WEBUI_PORT and METRICS_PORT must differ, both are {config.webui_port}")
+    config.webui_addr = env.get("WEBUI_ADDR", "").strip() or config.webui_addr
+    config.webui_log_lines = _int(env, "WEBUI_LOG_LINES", 2000, 100)
+    if config.webui_log_lines > 100000:
+        raise ConfigError(f"WEBUI_LOG_LINES must be at most 100000, got {config.webui_log_lines}")
     config.api_url = env.get("GITHUB_API_URL", config.api_url).rstrip("/")
     config.config_file = env.get("CONFIG_FILE", "").strip()
     if config.config_file:

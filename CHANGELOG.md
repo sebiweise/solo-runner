@@ -6,6 +6,16 @@ releases.
 
 ## [Unreleased]
 
+### Added
+
+- A read-only web UI, off by default: set `WEBUI_PORT`. It shows the slots and
+  what each runner does, waiting jobs per repo, the last 100 finished runners
+  with the job's result, live logs, health checks (expiring token, repos that
+  do not answer, runners that fail to register, jobs nobody takes, full disk,
+  unusable Docker socket, ...) and the effective settings. It has no login and
+  every job can read it; see README, "Web UI" and "Security". New settings
+  `WEBUI_PORT`, `WEBUI_ADDR` and `WEBUI_LOG_LINES`.
+
 ## [0.3.3] - 2026-11-25
 
 ### Fixed

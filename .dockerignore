@@ -1,3 +1,7 @@
 *
 !solo_runner
+!web
 solo_runner/__pycache__
+solo_runner/**/__pycache__
+solo_runner/webui/static
+web/node_modules

@@ -12,6 +12,14 @@ Issues and pull requests are welcome.
   pytest -q
   ruff check . && ruff format --check .
   ```
+- **Web UI frontend** (`web/`, TypeScript and Preact, build-time only):
+  ```bash
+  cd web && npm ci
+  npm run dev                                   # made-up data from web/mock/
+  npm run typecheck && npm test && npm run build
+  ```
+  The API types in `web/src/api.ts` mirror `solo_runner/webui/state.py` and
+  `checks.py`; change both together.
 - **Comments explain why.** Behaviour that follows from a GitHub quirk gets a
   comment that names it.
 - **Security first.** Anything that widens what a job can reach (mounts,
