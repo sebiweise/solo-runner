@@ -6,6 +6,8 @@ releases.
 
 ## [Unreleased]
 
+## [0.5.0] - 2026-11-30
+
 ### Added
 
 - `RUNNER_ISOLATION=container`: every job runs in a fresh container of its

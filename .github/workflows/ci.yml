@@ -57,8 +57,9 @@ jobs:
       - run: npm run build
 
   # The Caddy example (examples/webui-caddy) starts, keeps strangers out and
-  # passes the live log through. It runs the published image; GITHUB_API_URL
-  # points nowhere, so no request reaches GitHub (the web UI starts anyway).
+  # passes the live log through. It runs the image of this commit (the tag in
+  # the example only exists once released); GITHUB_API_URL points nowhere,
+  # so no request reaches GitHub (the web UI starts anyway).
   example-webui-caddy:
     runs-on: ubuntu-latest
     defaults:
@@ -66,8 +67,16 @@ jobs:
         working-directory: examples/webui-caddy
     steps:
       - uses: actions/checkout@v7
+      - uses: docker/setup-buildx-action@v4
+      - uses: docker/build-push-action@v7
+        with:
+          context: .
+          load: true
+          tags: solo-runner:ci
+          build-args: VERSION=ci
       - name: Configure
         run: |
+          printf 'services:\n  solo-runner:\n    image: solo-runner:ci\n' > compose.override.yaml
           printf 'GITHUB_TOKEN=ci\nGITHUB_API_URL=http://127.0.0.1:9\nPOLL_INTERVAL=5\n' > .env
           cp caddy.env.example caddy.env
           hash=$(docker run --rm caddy:2-alpine caddy hash-password --plaintext ci-password)
