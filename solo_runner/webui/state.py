@@ -1,7 +1,8 @@
 """What the web UI's JSON API returns, read from a running dispatcher.
 
 Every function here only reads: the web UI cannot change anything. The shapes
-are mirrored as TypeScript types in web/src/api.ts; change both together.
+are declared in schema.py, which also generates the frontend's TypeScript
+types (scripts/webui_types.py).
 """
 
 import os
@@ -10,6 +11,7 @@ import socket
 import time
 
 from .. import __version__
+from .schema import ConfigView, HistoryEntry, Host, Repo, Status
 
 SECRET = "set (hidden)"
 
@@ -23,7 +25,7 @@ def _sum(metrics, name: str) -> dict:
     return result
 
 
-def repos(dispatcher) -> list:
+def repos(dispatcher) -> list[Repo]:
     config = dispatcher.config
     queued = dispatcher.queued()
     active = dispatcher.active_per_repo()
@@ -105,7 +107,7 @@ def _memory() -> dict:
     return memory
 
 
-def host(config) -> dict:
+def host(config) -> Host:
     try:
         load = list(os.getloadavg())
     except (AttributeError, OSError):  # not on every platform
@@ -119,7 +121,7 @@ def host(config) -> dict:
     }
 
 
-def status(dispatcher) -> dict:
+def status(dispatcher) -> Status:
     config = dispatcher.config
     metrics = dispatcher.metrics
     slots = dispatcher.slots()
@@ -169,7 +171,7 @@ def status(dispatcher) -> dict:
     }
 
 
-def history(dispatcher) -> list:
+def history(dispatcher) -> list[HistoryEntry]:
     """Finished runners, newest first."""
     return list(reversed(dispatcher.history))
 
@@ -178,7 +180,7 @@ def _from(config, *names) -> str:
     return "env" if any(name in config.from_env for name in names) else "default"
 
 
-def config_view(config) -> dict:
+def config_view(config) -> ConfigView:
     """The effective settings, secrets hidden, and where each one came from."""
     if config.app_id:
         credential = [

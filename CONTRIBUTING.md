@@ -18,8 +18,11 @@ Issues and pull requests are welcome.
   npm run dev                                   # made-up data from web/mock/
   npm run typecheck && npm test && npm run build
   ```
-  The API types in `web/src/api.ts` mirror `solo_runner/webui/state.py` and
-  `checks.py`; change both together.
+  The API's shapes are declared once, as TypedDicts in
+  `solo_runner/webui/schema.py`. After changing them, run
+  `python3 scripts/webui_types.py` to regenerate `web/src/api.gen.ts` and
+  commit both; pytest fails while the two differ, or while an answer of the
+  API does not fit the schema.
 - **Comments explain why.** Behaviour that follows from a GitHub quirk gets a
   comment that names it.
 - **Security first.** Anything that widens what a job can reach (mounts,

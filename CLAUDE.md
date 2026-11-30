@@ -36,10 +36,13 @@ solo_runner/            the dispatcher, Python standard library only
   metrics.py            optional Prometheus /metrics on METRICS_PORT; every metric is declared in DEFINITIONS
   webui/                optional read-only web UI on WEBUI_PORT (no login)
     __init__.py         HTTP server: JSON API under /api/, SSE log stream, static files, CSP headers
-    state.py            the API's JSON, read from the dispatcher (mirrored in web/src/api.ts)
+    schema.py           TypedDicts of every API answer: the source of web/src/api.gen.ts
+    state.py            the API's JSON, read from the dispatcher
     checks.py           health/config checks (token expiry, permissions, disk, docker socket, ...)
     static/             the built frontend (gitignored; the Dockerfile builds it from web/)
-web/                    frontend: Preact + TypeScript + Vite, build-time only (npm), mock API in mock/
+web/                    frontend: Preact + TypeScript + Vite, build-time only (npm), mock API in mock/;
+                        src/api.gen.ts is generated: change schema.py, run scripts/webui_types.py
+scripts/webui_types.py  schema.py -> web/src/api.gen.ts (--check: exit 1 if out of date; pytest checks too)
 tests/                  pytest, no network; conftest.py puts the repo on sys.path
 e2e/                    workflow the E2E test dispatches in the test repo
 Dockerfile              node stage builds web/; then ghcr.io/actions/actions-runner + python3, tini,

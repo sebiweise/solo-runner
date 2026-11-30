@@ -12,6 +12,8 @@ import os
 import shutil
 import time
 
+from .schema import Check
+
 DOCKER_SOCKET = "/var/run/docker.sock"
 TOKEN_WARN_DAYS = 14
 TOKEN_ERROR_DAYS = 3
@@ -296,7 +298,7 @@ def exposure(dispatcher, _now):
 ORDER = {"error": 0, "warning": 1, "info": 2, "ok": 3}
 
 
-def run(dispatcher, now=None) -> list:
+def run(dispatcher, now=None) -> list[Check]:
     """All checks, most severe first."""
     now = time.time() if now is None else now
     result = []
