@@ -69,6 +69,9 @@ jobs:
           # A container per runner, started through this runner's Docker.
           - mode: poll
             isolation: container
+          # Both: the runner's JIT config comes from the scale set.
+          - mode: scaleset
+            isolation: container
     env:
       GH_TOKEN: ${{ secrets.E2E_GITHUB_TOKEN }}
       IMAGE: ${{ inputs.image || 'solo-runner:e2e' }}
