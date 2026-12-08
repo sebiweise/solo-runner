@@ -102,27 +102,31 @@ def test_main_leaves_current_or_older_alone(repo, capsys):
 
 
 GH = TOOLS["gh"]
-GH_SUMS = (
-    "1" * 64
-    + "  gh_2.106.0_linux_386.tar.gz\n"
-    + SUM_AMD64
-    + "  gh_2.106.0_linux_amd64.tar.gz\n"
-    + "2" * 64
-    + "  gh_2.106.0_linux_amd64.deb\n"
-    + SUM_ARM64
-    + "  gh_2.106.0_linux_arm64.tar.gz\n"
-)
+
+
+def gh_sums(version):
+    return (
+        "1" * 64
+        + f"  gh_{version}_linux_386.tar.gz\n"
+        + SUM_AMD64
+        + f"  gh_{version}_linux_amd64.tar.gz\n"
+        + "2" * 64
+        + f"  gh_{version}_linux_amd64.deb\n"
+        + SUM_ARM64
+        + f"  gh_{version}_linux_arm64.tar.gz\n"
+    )
 
 
 def fake_gh_get(tag="v2.106.0"):
     calls = []
+    version = tag.removeprefix("v")
 
     def get(url):
         calls.append(url)
         if url == "https://api.github.com/repos/cli/cli/releases/latest":
             return json.dumps({"tag_name": tag}).encode()
-        if url == "https://github.com/cli/cli/releases/download/v2.106.0/gh_2.106.0_checksums.txt":
-            return GH_SUMS.encode()
+        if url == f"https://github.com/cli/cli/releases/download/{tag}/gh_{version}_checksums.txt":
+            return gh_sums(version).encode()
         raise AssertionError(f"unexpected URL {url}")
 
     get.calls = calls
@@ -165,9 +169,10 @@ def test_changelog_entries_of_both_tools_stay_apart():
 def test_main_bumps_gh(repo, capsys):
     previous = current_version((repo / "Dockerfile").read_text(), GH)
     compose = current_version((repo / "Dockerfile").read_text())
-    assert main(["--tool", "gh"], root=repo, get=fake_gh_get()) == 0
+    # A version far ahead, so the test does not break when the real Dockerfile catches up.
+    assert main(["--tool", "gh"], root=repo, get=fake_gh_get("v99.106.0")) == 0
     dockerfile = (repo / "Dockerfile").read_text()
-    assert current_version(dockerfile, GH) == "2.106.0"
+    assert current_version(dockerfile, GH) == "99.106.0"
     assert current_version(dockerfile) == compose
-    assert f"- GitHub CLI 2.106.0 (was {previous})." in (repo / "CHANGELOG.md").read_text()
-    assert capsys.readouterr().out == f"previous={previous}\nversion=2.106.0\n"
+    assert f"- GitHub CLI 99.106.0 (was {previous})." in (repo / "CHANGELOG.md").read_text()
+    assert capsys.readouterr().out == f"previous={previous}\nversion=99.106.0\n"
