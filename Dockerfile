@@ -15,7 +15,7 @@ RUN npm run build -- --outDir /web/dist
 # Dependabot bumps the runner version below, and every merged bump is
 # released as a new patch version (.github/workflows/auto-release.yml):
 # GitHub stops handing jobs to runners that fall too far behind.
-FROM ghcr.io/actions/actions-runner:2.338.2
+FROM ghcr.io/actions/actions-runner:2.339.0
 
 # Set by the release workflow; shows up in the dispatcher's User-Agent.
 ARG VERSION=dev
