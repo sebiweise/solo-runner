@@ -8,8 +8,8 @@ releases.
 
 ### Changed
 
+- GitHub CLI 2.107.0 (was 2.106.1).
 - Docker compose plugin 5.8.1 (was 5.8.0).
-- GitHub CLI 2.106.1 (was 2.105.0).
 
 ## [0.5.0] - 2026-11-30
 
