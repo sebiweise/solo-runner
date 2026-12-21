@@ -9,6 +9,35 @@ releases.
 ### Changed
 
 - GitHub CLI 2.108.0 (was 2.107.0).
+
+## [0.5.5] - 2026-12-17
+
+### Changed
+
+- Runner base image `actions/actions-runner` 2.339.1 (was 2.339.0).
+
+## [0.5.4] - 2026-12-13
+
+### Changed
+
+- GitHub CLI 2.107.0 (was 2.106.1).
+
+## [0.5.3] - 2026-12-11
+
+### Changed
+
+- Runner base image `actions/actions-runner` 2.339.0 (was 2.338.2).
+
+## [0.5.2] - 2026-12-08
+
+### Changed
+
+- GitHub CLI 2.106.1 (was 2.105.0).
+
+## [0.5.1] - 2026-12-04
+
+### Changed
+
 - Docker compose plugin 5.8.1 (was 5.8.0).
 
 ## [0.5.0] - 2026-11-30
