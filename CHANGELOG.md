@@ -6,6 +6,10 @@ releases.
 
 ## [Unreleased]
 
+### Changed
+
+- GitHub CLI 2.108.0 (was 2.107.0).
+
 ## [0.5.5] - 2026-12-17
 
 ### Changed
