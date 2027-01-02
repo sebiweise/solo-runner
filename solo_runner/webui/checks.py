@@ -166,6 +166,19 @@ def jobs(dispatcher, now):
 
 def loop(dispatcher, now):
     result = []
+    if dispatcher.draining():
+        left = dispatcher.active()
+        result.append(
+            _check(
+                "draining",
+                "info",
+                "Draining" if left else "Drained",
+                f"No new runners are started; {left} still running."
+                if left
+                else "No runner is left: safe to stop or update.",
+                "Send SIGUSR1 again to take jobs again.",
+            )
+        )
     config = dispatcher.config
     behind = now - dispatcher.last_round_at()
     # A round is at most POLL_INTERVAL plus one scan (SCAN_TIMEOUT); the

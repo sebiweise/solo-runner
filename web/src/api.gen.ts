@@ -135,6 +135,7 @@ export interface Status {
   idle_timeout: number;
   slots: SlotSummary;
   queued_total: number;
+  draining: boolean;
   last_full_scan_at: number | null;
   last_round_at: number;
   heartbeat: Heartbeat | null;
