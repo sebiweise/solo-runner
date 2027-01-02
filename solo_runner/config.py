@@ -69,6 +69,7 @@ class Config:
     mode: str = "poll"  # poll (REST API) or scaleset (experimental, runner scale sets)
     webui_port: int = 0  # 0 = no web UI
     webui_addr: str = "0.0.0.0"
+    webui_hosts: list = field(default_factory=list)  # names the web UI answers to, besides IPs and localhost
     webui_log_lines: int = 2000
     # RUNNER_ISOLATION=container (launcher.py): one container per runner.
     runner_isolation: str = "process"
@@ -148,6 +149,7 @@ SETTINGS = (
     "CONFIG_FILE",
     "WEBUI_PORT",
     "WEBUI_ADDR",
+    "WEBUI_HOSTS",
     "WEBUI_LOG_LINES",
     "RUNNER_ISOLATION",
     "RUNNER_IMAGE",
@@ -368,6 +370,10 @@ def load(env=None) -> Config:
     if config.webui_port and config.webui_port == config.metrics_port:
         raise ConfigError(f"WEBUI_PORT and METRICS_PORT must differ, both are {config.webui_port}")
     config.webui_addr = env.get("WEBUI_ADDR", "").strip() or config.webui_addr
+    config.webui_hosts = [name.lower().rstrip(".") for name in _split(env.get("WEBUI_HOSTS", ""))]
+    for name in config.webui_hosts:
+        if not re.fullmatch(r"[a-z0-9_]([a-z0-9_.-]*[a-z0-9_])?", name):
+            raise ConfigError(f"WEBUI_HOSTS: {name!r} is not a host name (no https://, port, path or wildcard)")
     config.webui_log_lines = _int(env, "WEBUI_LOG_LINES", 2000, 100)
     if config.webui_log_lines > 100000:
         raise ConfigError(f"WEBUI_LOG_LINES must be at most 100000, got {config.webui_log_lines}")

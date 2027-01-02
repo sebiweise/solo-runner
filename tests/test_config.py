@@ -86,6 +86,8 @@ def test_webui_settings():
         ({"WEBUI_PORT": "70000"}, "WEBUI_PORT must be at most 65535"),
         ({"WEBUI_PORT": "web"}, "WEBUI_PORT must be a whole number"),
         ({"WEBUI_PORT": "9464", "METRICS_PORT": "9464"}, "WEBUI_PORT and METRICS_PORT must differ"),
+        ({"WEBUI_HOSTS": "https://runner.example.com"}, "WEBUI_HOSTS: .* is not a host name"),
+        ({"WEBUI_HOSTS": "runner.example.com:8080"}, "is not a host name"),
         ({"WEBUI_LOG_LINES": "10"}, "WEBUI_LOG_LINES must be at least 100"),
         ({"WEBUI_LOG_LINES": "1000000"}, "WEBUI_LOG_LINES must be at most 100000"),
     ],

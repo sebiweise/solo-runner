@@ -12,7 +12,7 @@ from solo_runner import log as logmod
 from solo_runner.config import load
 from solo_runner.dispatcher import Dispatcher, Slot
 from solo_runner.log import LogBuffer
-from solo_runner.webui import checks, serve, state
+from solo_runner.webui import checks, host_allowed, serve, state
 
 
 class FakeGitHub:
@@ -438,3 +438,41 @@ def test_container_isolation_in_status_and_settings(tmp_path):
     assert settings["RUNNER_IMAGE"] == "ghcr.io/sebiweise/solo-runner:9.9.9"
     plain = {item["name"] for item in state.config_view(make_dispatcher(tmp_path).config)["settings"]}
     assert "RUNNER_ISOLATION" in plain and "JOB_MEMORY" not in plain
+
+
+# --- host names -------------------------------------------------------------
+
+
+@pytest.mark.parametrize(
+    "host, allowed",
+    [
+        (None, True),
+        ("localhost:8080", True),
+        ("LOCALHOST", True),
+        ("192.168.1.10:8080", True),
+        ("[::1]:8080", True),
+        ("runner.example.com", True),
+        ("Runner.Example.com.:443", True),
+        ("evil.example", False),
+        ("localhost.evil.example", False),
+        ("127.0.0.1.evil.example:8080", False),
+        ("sub.runner.example.com", False),
+        ("x@localhost.evil.example", False),
+        ("[::1", False),
+        ("", False),
+    ],
+)
+def test_host_allowed(host, allowed):
+    assert (
+        host_allowed(host, load({"GITHUB_TOKEN": "t", "WEBUI_HOSTS": "other, Runner.example.com"}).webui_hosts)
+        is allowed
+    )
+
+
+@pytest.mark.parametrize("path", ["/", "/api/status", "/api/logs/stream"])
+def test_a_foreign_host_name_gets_nothing(server, path):
+    request = urllib.request.Request(server[0] + path, headers={"Host": "evil.example"})
+    with pytest.raises(urllib.error.HTTPError) as refused:
+        urllib.request.urlopen(request, timeout=5)
+    assert refused.value.code == 403
+    assert b"WEBUI_HOSTS" in refused.value.read()

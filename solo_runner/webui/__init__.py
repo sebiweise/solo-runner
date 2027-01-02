@@ -8,6 +8,7 @@ can always read it on localhost, which is why nothing here can change
 anything.
 """
 
+import ipaddress
 import json
 import mimetypes
 import os
@@ -33,6 +34,29 @@ FALLBACK = b"""<!doctype html><meta charset="utf-8"><title>solo-runner</title>
 <p>The web UI frontend is not built. Run <code>npm ci &amp;&amp; npm run build</code> in <code>web/</code>,
 or use the image. The API is at <a href="api/status">api/status</a>.</p>
 """
+
+
+def host_allowed(host: str | None, names) -> bool:
+    """True if a request's Host header is an IP address, localhost or one of names.
+
+    Against DNS rebinding: a website can point its own name at this server's
+    address, and a browser that has the site open then lets it read the answers
+    as if they were its own. Such a request carries the site's name. Browsers
+    always send a Host header, so one without it is no such request.
+    """
+    if host is None:
+        return True
+    try:
+        name = (urllib.parse.urlsplit(f"//{host.strip()}").hostname or "").rstrip(".")
+    except ValueError:
+        return False
+    if name == "localhost" or name in names:
+        return True
+    try:
+        ipaddress.ip_address(name)
+    except ValueError:
+        return False
+    return True
 
 
 class _Handler(BaseHTTPRequestHandler):
@@ -73,6 +97,10 @@ class _Handler(BaseHTTPRequestHandler):
         self.do_GET()
 
     def do_GET(self):  # name required by BaseHTTPRequestHandler
+        if not host_allowed(self.headers.get("Host"), self.dispatcher.config.webui_hosts):
+            text = b"solo-runner: this host name is not allowed. Add it to WEBUI_HOSTS (README, 'Web UI').\n"
+            self._send(403, text, "text/plain; charset=utf-8")
+            return
         url = urllib.parse.urlsplit(self.path)
         query = urllib.parse.parse_qs(url.query)
         path = url.path

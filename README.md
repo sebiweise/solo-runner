@@ -197,6 +197,7 @@ with the `_FILE` suffix (`GITHUB_TOKEN_FILE`, `GITHUB_APP_PRIVATE_KEY_FILE`).
 | `METRICS_ADDR` | `0.0.0.0` | Address the metrics endpoint listens on inside the container. |
 | `WEBUI_PORT` | – | Serve the read-only [web UI](#web-ui) on this port. Off when unset. No login: read [Security](#security) first. |
 | `WEBUI_ADDR` | `0.0.0.0` | Address the web UI listens on inside the container. |
+| `WEBUI_HOSTS` | – | Host names the web UI answers to, separated by spaces or commas. IP addresses and `localhost` always work; any other name, e.g. of a reverse proxy, must be listed. |
 | `WEBUI_LOG_LINES` | `2000` | Log lines the web UI keeps in memory (100 to 100000). |
 | `RUNNER_ISOLATION` | `process` | `process`: jobs run in solo-runner's container. `container`: each job in a fresh container of its own. See [Runner isolation](#runner-isolation). |
 | `RUNNER_IMAGE` | the running release | `container` only: image of the job containers, e.g. your own (see [Bring your own runner image](#bring-your-own-runner-image)). Required for builds without a release version. |
@@ -483,7 +484,14 @@ and `/api/logs` (`/api/logs/stream` for server-sent events), for scripts.
 ### Getting to the web UI
 
 The web UI has no login, so do not publish its port to the network. Two ways
-to reach it from your own computer:
+to reach it from your own computer are below.
+
+It answers only to IP addresses, `localhost` and the names in `WEBUI_HOSTS`,
+so that a website you have open cannot read it through your browser (DNS
+rebinding). If you see `this host name is not allowed`, add the name that
+arrives at solo-runner to `WEBUI_HOSTS`, without `https://` and port. Behind a
+reverse proxy that is usually the name in the browser; nginx sends the name from
+`proxy_pass` unless you set the `Host` header.
 
 **SSH tunnel** (nothing else to run, nothing open but SSH). Publish the port
 on the server's loopback address only, as in `compose.yaml`:
@@ -570,7 +578,7 @@ image and copy the dispatcher in:
 
 ```dockerfile
 FROM your/runner-image:tag
-COPY --from=ghcr.io/sebiweise/solo-runner:0.6 /opt/solo-runner /opt/solo-runner
+COPY --from=ghcr.io/sebiweise/solo-runner:0.7 /opt/solo-runner /opt/solo-runner
 ENV PYTHONPATH=/opt/solo-runner RUNNER_DIR=/actions-runner
 ENTRYPOINT ["python3", "-m", "solo_runner"]
 ```

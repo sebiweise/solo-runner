@@ -20,6 +20,9 @@
 	reverse_proxy solo-runner:8080 {
 		# The live log is a server-sent event stream: pass every line on at once.
 		flush_interval -1
+		# The web UI refuses names it does not know (WEBUI_HOSTS). Caddy has
+		# already checked the name: it only serves SITE_ADDRESS.
+		header_up Host localhost
 	}
 
 	header {
