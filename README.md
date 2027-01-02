@@ -214,6 +214,8 @@ with the `_FILE` suffix (`GITHUB_TOKEN_FILE`, `GITHUB_APP_PRIVATE_KEY_FILE`).
 answers come back as `304 Not Modified`, which GitHub does not count. Ten repos
 at `POLL_INTERVAL=30` stay far below the 5,000 requests per hour of a PAT.
 With many repos, raise `POLL_INTERVAL` or exclude repos without workflows.
+When GitHub does refuse a request for its rate limit, solo-runner sends nothing
+until the time GitHub names (at most an hour); running jobs are not affected.
 
 ## Settings per repo
 
