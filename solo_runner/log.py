@@ -22,11 +22,16 @@ class LogBuffer:
 
     Readers ask for the lines after the last number they saw; `wait` blocks
     until a newer line exists (for the live stream).
+
+    `first` is the number before the first line. setup() passes the time in
+    milliseconds, so the numbers go on rising over a restart: a browser that
+    reconnects asks for the lines after one of the previous run, and with
+    numbers from 1 it would get nothing until the new run has passed it.
     """
 
-    def __init__(self, size: int):
+    def __init__(self, size: int, first: int = 0):
         self._lines = collections.deque(maxlen=size)
-        self._seq = 0
+        self._seq = first
         self._cond = threading.Condition()
 
     def add(self, source: str, text: str, fields: dict) -> None:
@@ -60,7 +65,7 @@ buffer = None  # LogBuffer while the web UI is on
 def setup(fmt: str, buffer_lines: int = 0) -> None:
     global _format, buffer
     _format = fmt
-    buffer = LogBuffer(buffer_lines) if buffer_lines else None
+    buffer = LogBuffer(buffer_lines, first=int(time.time() * 1000)) if buffer_lines else None
 
 
 def log(message: str, **fields) -> None:
