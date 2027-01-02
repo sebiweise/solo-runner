@@ -6,6 +6,15 @@ releases.
 
 ## [Unreleased]
 
+## [0.7.0] - 2027-01-02
+
+### Security
+
+- The web UI answers only to IP addresses, `localhost` and the names in the new
+  setting `WEBUI_HOSTS`. Before, a website open in your browser could read it
+  (DNS rebinding). **If you open the web UI by another name, e.g. through a
+  reverse proxy, add that name to `WEBUI_HOSTS`**; otherwise it answers with 403.
+
 ## [0.6.0] - 2027-01-02
 
 ### Security

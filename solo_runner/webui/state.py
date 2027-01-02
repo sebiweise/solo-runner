@@ -218,6 +218,7 @@ def config_view(config) -> ConfigView:
         plain("METRICS_ADDR", config.metrics_addr),
         plain("WEBUI_PORT", config.webui_port),
         plain("WEBUI_ADDR", config.webui_addr),
+        plain("WEBUI_HOSTS", " ".join(config.webui_hosts)),
         plain("WEBUI_LOG_LINES", config.webui_log_lines),
         plain("LOG_FORMAT", config.log_format),
         plain("RUNNER_TRACE", config.runner_trace),
