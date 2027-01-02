@@ -113,6 +113,9 @@ class Config:
         return entry.max_concurrent if entry is not None else None
 
 
+# Variables whose value must not reach a job: see handover.py and runner_env().
+# A ping URL usually holds a secret id.
+SECRETS = ("GITHUB_TOKEN", "ACCESS_TOKEN", "GITHUB_APP_PRIVATE_KEY", "HEARTBEAT_URL")
 # Every environment variable load() reads; the web UI lists them.
 SETTINGS = (
     "GITHUB_TOKEN",

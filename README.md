@@ -90,11 +90,16 @@ you trust before you start.
   ([Runner isolation](#runner-isolation)); solo-runner then needs Docker (the
   socket, or a socket proxy), which makes the dispatcher root-equivalent on
   the host, but the jobs get no Docker unless `JOB_DOCKER=host`.
-- **Your token stays out of jobs.** The dispatcher reads `GITHUB_TOKEN` and
-  removes it from the environment before any runner starts. A job with the
-  Docker socket can still read it from the container's configuration
-  (`docker inspect`). Prefer `GITHUB_TOKEN_FILE` (a mounted secret), and a
-  GitHub App, whose tokens expire after an hour.
+- **Only container isolation keeps your token from jobs.** The dispatcher never
+  passes `GITHUB_TOKEN`, the App key or `HEARTBEAT_URL` to a runner, and keeps
+  them out of `/proc`. But by default (`RUNNER_ISOLATION=process`) jobs run in
+  the dispatcher's container as the same user and may use `sudo`. A hostile job
+  can read a secret mounted for `GITHUB_TOKEN_FILE`, or change the
+  dispatcher's code and wait for a restart. With `RUNNER_ISOLATION=container`
+  jobs have no access to either. A job with the Docker socket can always read
+  the token (`docker inspect`). If you do not trust every workflow in the repos
+  you serve, use `RUNNER_ISOLATION=container` without `JOB_DOCKER=host`. Prefer
+  a GitHub App, whose tokens expire after an hour.
 - **Least privilege.** A fine-grained PAT limited to the repos you want to
   serve, with *Administration: Read and write* and *Actions: Read*, and an
   expiry date.
@@ -565,7 +570,7 @@ image and copy the dispatcher in:
 
 ```dockerfile
 FROM your/runner-image:tag
-COPY --from=ghcr.io/sebiweise/solo-runner:0.5 /opt/solo-runner /opt/solo-runner
+COPY --from=ghcr.io/sebiweise/solo-runner:0.6 /opt/solo-runner /opt/solo-runner
 ENV PYTHONPATH=/opt/solo-runner RUNNER_DIR=/actions-runner
 ENTRYPOINT ["python3", "-m", "solo_runner"]
 ```

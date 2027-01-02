@@ -25,6 +25,7 @@ import subprocess
 import threading
 import time
 
+from .config import SECRETS
 from .log import log
 
 _RUNNER_STATE = {".runner", ".credentials", ".credentials_rsaparams"}
@@ -49,7 +50,7 @@ class LauncherError(RuntimeError):
 
 def runner_env(config, base) -> dict:
     """The environment a runner (and every job step it starts) gets in process isolation."""
-    env = dict(base)
+    env = {name: value for name, value in base.items() if name not in SECRETS}
     # ghcr.io/actions/actions-runner sets ACTIONS_RUNNER_PRINT_LOG_TO_STDOUT=1,
     # which copies the runner's internal trace (thousands of lines per job) to
     # stdout. The job's own output is in GitHub's UI anyway, so it is off

@@ -82,7 +82,9 @@ ENV SOLO_RUNNER_VERSION=${VERSION} \
 
 USER 1001
 WORKDIR /home/runner
-ENTRYPOINT ["/usr/bin/tini", "--", "python3", "-m", "solo_runner"]
+# It starts itself again under tini, without the secrets in the environment
+# (solo_runner/handover.py).
+ENTRYPOINT ["python3", "-m", "solo_runner"]
 
 LABEL org.opencontainers.image.title="solo-runner" \
       org.opencontainers.image.version="${VERSION}" \

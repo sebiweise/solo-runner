@@ -6,6 +6,19 @@ releases.
 
 ## [Unreleased]
 
+## [0.6.0] - 2027-01-02
+
+### Security
+
+- A job could read `GITHUB_TOKEN` or the GitHub App's private key from `/proc`,
+  with the default `RUNNER_ISOLATION=process`. The dispatcher now keeps them out
+  of its environment. If a job you do not trust has run on this host, replace the
+  token. A hostile job can still reach it through `sudo`: only
+  `RUNNER_ISOLATION=container` protects against that (README, "Security").
+- Jobs no longer inherit `HEARTBEAT_URL`, which usually holds a secret.
+- If you build your own image, use `ENTRYPOINT ["python3", "-m", "solo_runner"]`.
+  A `tini` in front of it, or `init: true`, keeps a copy that jobs can read.
+
 ### Added
 
 - `RUNNER_IMAGE_PULL=always` pulls `RUNNER_IMAGE` before every job, for a tag
