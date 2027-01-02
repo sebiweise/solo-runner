@@ -10,9 +10,16 @@ on:
 permissions:
   contents: read
 
+# A new push to a pull request makes the run of the previous one pointless.
+# Every commit on main keeps its run.
+concurrency:
+  group: ci-${{ github.ref == 'refs/heads/main' && github.sha || github.ref }}
+  cancel-in-progress: true
+
 jobs:
   lint:
     runs-on: ubuntu-latest
+    timeout-minutes: 10
     steps:
       - uses: actions/checkout@v7
       - uses: actions/setup-python@v7
@@ -27,6 +34,7 @@ jobs:
 
   test:
     runs-on: ubuntu-latest
+    timeout-minutes: 15
     strategy:
       matrix:
         # 3.10 is the oldest supported; 3.12 is what the image ships.
@@ -41,6 +49,7 @@ jobs:
 
   web:
     runs-on: ubuntu-latest
+    timeout-minutes: 10
     defaults:
       run:
         working-directory: web
@@ -62,6 +71,7 @@ jobs:
   # so no request reaches GitHub (the web UI starts anyway).
   example-webui-caddy:
     runs-on: ubuntu-latest
+    timeout-minutes: 20
     defaults:
       run:
         working-directory: examples/webui-caddy
@@ -115,6 +125,7 @@ jobs:
   # GITHUB_API_URL points nowhere; the E2E test runs real jobs in containers.
   example-container-isolation:
     runs-on: ubuntu-latest
+    timeout-minutes: 20
     steps:
       - uses: actions/checkout@v7
       - uses: docker/setup-buildx-action@v4
@@ -176,6 +187,7 @@ jobs:
 
   image:
     runs-on: ubuntu-latest
+    timeout-minutes: 25
     steps:
       - uses: actions/checkout@v7
       - uses: docker/setup-buildx-action@v4

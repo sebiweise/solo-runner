@@ -6,6 +6,53 @@ releases.
 
 ## [Unreleased]
 
+### Added
+
+- Metrics `solo_runner_job_results_total{repo,result}`,
+  `solo_runner_job_duration_seconds` and
+  `solo_runner_token_expiration_timestamp_seconds`.
+
+### Changed
+
+- The queue is scanned while all slots are busy too, so the heartbeat, the
+  waiting jobs and the time of the last scan stay current during long jobs.
+- A repo whose runners fail to start is retried after 30 seconds, then after
+  twice as long each time, up to 15 minutes, instead of at once and without end.
+- A runner that ends without taking a job counts as an error. If GitHub refused
+  it as too old, the log says so.
+- After GitHub refuses a request for its rate limit, no request is sent until
+  the time GitHub names (at most an hour).
+- `HEARTBEAT_URL`, `GITHUB_API_URL`, the GitHub App's private key and
+  `RUNNER_NAME_PREFIX` (at most 40 letters, digits, `.`, `_`, `-`) are checked at
+  the start; an invalid value ends solo-runner with exit code 2.
+- `REPO_EXCLUDE` ignores upper and lower case, like GitHub and `CONFIG_FILE`.
+
+### Fixed
+
+- Stopping a runner that got no job ended only its start script. The runner
+  itself stayed online and could still take a job, outside of `MAX_CONCURRENT`.
+- Processes that a job leaves in the background are ended after the job.
+- `docker stop` could hang until Docker killed the container.
+- Files of root and read-only directories that a job leaves in its work
+  directory are deleted. They used to stay for the next job, of any repo.
+- Jobs after the 100th of a workflow run (large matrices) never got a runner.
+- The memory use no longer grows with every workflow run.
+- Parallel runners of a repo with a long name had the same name, and GitHub
+  refused the second one.
+- A host with the prefix `solo-runner` no longer removes offline runners of a
+  host with the prefix `solo-runner-2` at its start.
+- A failed read of the repo list no longer stops a repo from being served, or
+  the scan of the known repos.
+- Scale set mode: a listener no longer ends for good after a broken answer, an
+  expired session is replaced, all scale sets are deleted on shutdown within
+  Docker's grace period, and the watchdog covers this mode too.
+- Web UI: the live log goes on after solo-runner restarts, and switching
+  between browser tabs no longer multiplies the requests.
+- `solo_runner_info` shows the version of the image, also for automatic patch
+  releases.
+
+## [0.5.6] - 2026-12-21
+
 ### Changed
 
 - GitHub CLI 2.108.0 (was 2.107.0).

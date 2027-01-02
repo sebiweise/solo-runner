@@ -11,7 +11,7 @@ personal account.
 | --- | --- |
 | Pull request required, 0 approvals | Every change goes through a PR, so CI runs before it reaches `main`. With a single maintainer an approval cannot be required: GitHub does not let you approve your own PR. |
 | Conversations resolved | Review comments (your own notes, Copilot, Claude) cannot be merged over by accident. |
-| Status checks: `lint`, `test (3.10)`, `test (3.12)`, `test (3.13)`, `image` | The jobs of `ci.yml`. They run on every PR, so they can be required. `image` includes the smoke test. Pinned to the GitHub Actions app (`integration_id` 15368) so another app cannot satisfy them with a status of the same name. |
+| Status checks: `lint`, `test (3.10)`, `test (3.12)`, `test (3.13)`, `web`, `image`, `example-webui-caddy`, `example-container-isolation` | The jobs of `ci.yml`. They run on every PR, so they can be required. `image` includes the smoke test. Pinned to the GitHub Actions app (`integration_id` 15368) so another app cannot satisfy them with a status of the same name. |
 | Branch not required to be up to date | Dependabot opens several PRs at once; requiring each to be rebased before merging would mean a rerun after every merge for little gain in a repo this size. |
 | No force pushes, no deletion | History on `main` stays as released. |
 | No bypass actors | The rules apply to you as admin too. Releases are not affected: `release.yml` creates the tag and the GitHub release, it never pushes to `main`. |
@@ -60,8 +60,8 @@ again).
 5. Check **Require a pull request before merging**: *Required approvals* `0`,
    check *Require conversation resolution before merging*.
 6. Check **Require status checks to pass** → *Add checks*, search and add
-   `lint`, `test (3.10)`, `test (3.12)`, `test (3.13)`, `image`, each with
-   source *GitHub Actions*. Leave *Require branches to be up to date before
+   `lint`, `test (3.10)`, `test (3.12)`, `test (3.13)`, `web`, `image`,
+   `example-webui-caddy`, `example-container-isolation`, each with source *GitHub Actions*. Leave *Require branches to be up to date before
    merging* unchecked. A check only shows up in the search after it has run
    once, which it has on `main`.
 7. *Create*.

@@ -32,7 +32,10 @@
           { "context": "test (3.10)", "integration_id": 15368 },
           { "context": "test (3.12)", "integration_id": 15368 },
           { "context": "test (3.13)", "integration_id": 15368 },
-          { "context": "image", "integration_id": 15368 }
+          { "context": "web", "integration_id": 15368 },
+          { "context": "image", "integration_id": 15368 },
+          { "context": "example-webui-caddy", "integration_id": 15368 },
+          { "context": "example-container-isolation", "integration_id": 15368 }
         ]
       }
     }
