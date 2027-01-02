@@ -17,6 +17,15 @@ USER_AGENT = f"solo-runner/{running_version()}"
 # Run states whose runs can hold a job that is queued for a runner.
 RUN_STATES = ("queued", "in_progress", "waiting", "pending")
 
+# Cached answers not asked for again within this many seconds are dropped.
+# Every run has a URL of its own, so without this the cache grows with each
+# workflow run for as long as the container is up.
+CACHE_KEEP = 3600
+# Seconds to wait after GitHub refused a request for its rate limit: without a
+# hint in the answer, and at most.
+RATE_LIMIT_WAIT = 60
+RATE_LIMIT_WAIT_MAX = 3600
+
 
 class GitHubError(RuntimeError):
     def __init__(self, message: str, status: int = 0):
@@ -89,7 +98,9 @@ class GitHub:
         self.metrics = metrics
         self.api_url = api_url.rstrip("/")
         self._open = opener or urllib.request.urlopen
-        self._etags = {}
+        self._etags = {}  # url -> (ETag, parsed body, last use)
+        self._pruned_at = time.monotonic()
+        self._blocked_until = 0.0  # no requests before this (Unix time): rate limited
         self._etag_lock = threading.Lock()
         # From the headers of the last answer, for the web UI's checks.
         self.rate_limit = {}  # limit, remaining, reset (Unix time)
@@ -99,6 +110,10 @@ class GitHub:
 
     def request(self, method: str, path: str, body=None, cache: bool = False, bearer: str = ""):
         """Call the API. With cache=True a 304 returns the previous body (and costs no rate limit)."""
+        wait = self._blocked_until - time.time()
+        if wait > 0:
+            # GitHub asks for this, and may block clients that keep sending.
+            raise GitHubError(f"{method} {path}: not sent, GitHub's rate limit is used up for {int(wait) + 1}s", 429)
         url = path if path.startswith("https://") else self.api_url + path
         data = json.dumps(body).encode() if body is not None else None
         req = urllib.request.Request(url, data=data, method=method)
@@ -110,6 +125,8 @@ class GitHub:
             req.add_header("Content-Type", "application/json")
         with self._etag_lock:
             cached = self._etags.get(url) if cache else None
+            if cached:
+                self._etags[url] = (cached[0], cached[1], time.monotonic())
         if cached:
             req.add_header("If-None-Match", cached[0])
         try:
@@ -119,8 +136,7 @@ class GitHub:
                 etag = resp.headers.get("ETag") if resp.headers else None
                 self._count(getattr(resp, "status", 200), resp.headers)
                 if cache and etag:
-                    with self._etag_lock:
-                        self._etags[url] = (etag, result)
+                    self._remember(url, etag, result)
                 return result
         except urllib.error.HTTPError as err:
             self._count(err.code, err.headers)
@@ -130,6 +146,7 @@ class GitHub:
                 detail = err.read().decode(errors="replace")[:300].strip()
             except (http.client.HTTPException, OSError):
                 detail = ""
+            self._check_rate_limit(err.code, err.headers, detail)
             raise GitHubError(f"{method} {path}: HTTP {err.code} {detail}".rstrip(), err.code) from None
         except http.client.RemoteDisconnected:
             # Both an HTTPException and a ConnectionResetError: handled as the
@@ -145,6 +162,35 @@ class GitHub:
         except OSError:  # URLError, timeouts, resets: no answer at all
             self._count_network()
             raise
+
+    def _remember(self, url: str, etag: str, result) -> None:
+        now = time.monotonic()
+        with self._etag_lock:
+            self._etags[url] = (etag, result, now)
+            if now - self._pruned_at > CACHE_KEEP / 6:
+                self._pruned_at = now
+                self._etags = {key: entry for key, entry in self._etags.items() if now - entry[2] < CACHE_KEEP}
+
+    def _check_rate_limit(self, status: int, headers, detail: str) -> None:
+        """Hold all requests back after an answer that means "rate limited".
+
+        GitHub sends 403 or 429 for both limits: the hourly one (remaining 0,
+        and a reset time) and the "secondary" one for bursts (Retry-After, or
+        only the message). A 403 for a missing permission has neither.
+        """
+        if status not in (403, 429):
+            return
+        headers = headers or {}
+        retry_after, reset = str(headers.get("Retry-After") or ""), str(headers.get("X-RateLimit-Reset") or "")
+        if retry_after.isdecimal():
+            wait = int(retry_after)
+        elif headers.get("X-RateLimit-Remaining") == "0" and reset.isdecimal():
+            wait = int(reset) - time.time() + 1
+        elif status == 429 or "rate limit" in detail.lower():
+            wait = RATE_LIMIT_WAIT
+        else:
+            return
+        self._blocked_until = time.time() + min(max(wait, 1), RATE_LIMIT_WAIT_MAX)
 
     def _count_network(self) -> None:
         if self.metrics:
@@ -222,10 +268,9 @@ class GitHub:
                 if run["id"] in seen_runs:
                     continue
                 seen_runs.add(run["id"])
-                listing = self.request(
-                    "GET", f"/repos/{repo}/actions/runs/{run['id']}/jobs?filter=latest&per_page=100", cache=True
-                )
-                for job in listing.get("jobs", []):
+                # All pages: a matrix alone can have 256 jobs, and GitHub lists
+                # the finished ones too, so the 101st never moves to page 1.
+                for job in self.paginate(f"/repos/{repo}/actions/runs/{run['id']}/jobs?filter=latest", key="jobs"):
                     if job.get("status") == "queued":
                         jobs.append(
                             {
