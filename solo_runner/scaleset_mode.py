@@ -290,14 +290,14 @@ class ScaleSetDispatcher(Dispatcher):
 
     # --- main loop --------------------------------------------------------
 
-    def stop(self, signum=None, _frame=None) -> None:
-        super().stop(signum, _frame)
+    def stop(self, signum=None) -> None:
+        super().stop(signum)
         for listener in list(self.listeners.values()):
             listener.stopping.set()
 
     def run(self) -> None:
-        signal.signal(signal.SIGTERM, self.stop)
-        signal.signal(signal.SIGINT, self.stop)
+        signal.signal(signal.SIGTERM, self.on_signal)
+        signal.signal(signal.SIGINT, self.on_signal)
         cfg = self.config
         log(
             f"solo-runner starting in scale set mode (experimental): max {cfg.max_concurrent} concurrent,"
