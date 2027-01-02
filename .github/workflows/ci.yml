@@ -86,7 +86,15 @@ jobs:
           build-args: VERSION=ci
       - name: Configure
         run: |
-          printf 'services:\n  solo-runner:\n    image: solo-runner:ci\n' > compose.override.yaml
+          # Other host ports than the example's 80 and 443: on GitHub's runners
+          # 443 is sometimes taken ("failed to bind host port 0.0.0.0:443/tcp").
+          cat > compose.override.yaml <<'EOF'
+          services:
+            solo-runner:
+              image: solo-runner:ci
+            caddy:
+              ports: !override ["8080:80", "8443:443"]
+          EOF
           printf 'GITHUB_TOKEN=ci\nGITHUB_API_URL=http://127.0.0.1:9\nPOLL_INTERVAL=5\n' > .env
           cp caddy.env.example caddy.env
           hash=$(docker run --rm caddy:2-alpine caddy hash-password --plaintext ci-password)
@@ -97,7 +105,7 @@ jobs:
         run: docker compose up -d --wait --wait-timeout 120
       - name: Check
         run: |
-          url=https://localhost
+          url=https://localhost:8443
           for _ in $(seq 30); do
             code=$(curl -sk -o /dev/null -w '%{http_code}' -u admin:ci-password "$url/api/status") || true
             [ "$code" = 200 ] && break

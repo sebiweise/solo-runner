@@ -13,7 +13,6 @@ releases.
 - Metrics `solo_runner_job_results_total{repo,result}`,
   `solo_runner_job_duration_seconds` and
   `solo_runner_token_expiration_timestamp_seconds`.
-
 - Draining: after the signal SIGUSR1, solo-runner starts no new runners and lets
   running jobs finish, so an update does not kill them. See "Updating without
   killing jobs" in the README. New metric `solo_runner_draining`.
