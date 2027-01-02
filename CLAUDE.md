@@ -14,7 +14,7 @@ repos. It polls the GitHub REST API (with ETags) for queued jobs, registers a
 JIT runner for the repo with the oldest matching job, runs it in a free slot
 and cleans up. No webhooks, no inbound port.
 
-Released: v0.5.0 (`ghcr.io/sebiweise/solo-runner:0.5.0`). An end-to-end test
+Released: v0.6.0 (`ghcr.io/sebiweise/solo-runner:0.6.0`). An end-to-end test
 (`.github/workflows/e2e.yml`) runs real jobs against a private test repo when
 the `E2E_GITHUB_TOKEN` secret is set; see CONTRIBUTING.md.
 
@@ -24,6 +24,7 @@ the `E2E_GITHUB_TOKEN` secret is set; see CONTRIBUTING.md.
 solo_runner/            the dispatcher, Python standard library only
   __init__.py           __version__ (also the package version in pyproject.toml)
   __main__.py           entry point: python3 -m solo_runner; exit 2 on config errors
+  handover.py           starts the process again without the secrets in its environment (/proc)
   config.py             Config dataclass, load() from env; *_FILE secrets, removed from env;
                         optional CONFIG_FILE with labels/max_concurrent per repo (RepoSettings)
   miniyaml.py           the small YAML subset CONFIG_FILE accepts (no PyYAML)
@@ -92,7 +93,8 @@ compose.yaml, .env.example   what users copy to their host
   `self-hosted`, `linux` and the architecture (`x64`/`arm64`).
 - Secrets (`GITHUB_TOKEN`, `ACCESS_TOKEN`, `GITHUB_APP_PRIVATE_KEY`, and their
   `_FILE` variants) are popped from `os.environ` in `config.load()`, so runners
-  and jobs never inherit them. Keep it that way for any new secret.
+  and jobs never inherit them. `handover.py` also keeps them out of
+  `/proc/<pid>/environ`. Add any new secret to `SECRETS` in `config.py`.
 
 ## Checks
 
