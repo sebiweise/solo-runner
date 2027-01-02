@@ -211,6 +211,8 @@ class ScaleSetDispatcher(Dispatcher):
                 self.start({"repo": repo})
 
     def _room(self, repo: str) -> bool:
+        if self.held_back(repo):
+            return False
         limit = self.config.max_concurrent_for(repo)
         return limit is None or self.active_per_repo().get(repo, 0) < limit
 
@@ -282,7 +284,7 @@ class ScaleSetDispatcher(Dispatcher):
         self.remove_stale_runners()
         while not self._stopping.is_set():
             try:
-                self.refresh_repos()
+                self.rediscover()
                 self.sync_listeners()
                 self.schedule()
                 if self.listeners and self.healthy():
