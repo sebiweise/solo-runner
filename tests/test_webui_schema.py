@@ -93,11 +93,12 @@ def test_status_of_an_idle_dispatcher_fits_the_schema(tmp_path):
     conforms(state.status(make_dispatcher(tmp_path)), schema.Status)
 
 
-def test_history_checks_and_config_fit_the_schema(tmp_path):
+def test_history_checks_and_config_fit_the_schema(tmp_path, monkeypatch):
     dispatcher = busy_dispatcher(tmp_path)
     conforms(state.history(dispatcher), list[schema.HistoryEntry])
     conforms(checks.run(dispatcher), list[schema.Check])
     conforms(state.config_view(dispatcher.config), schema.ConfigView)
+    monkeypatch.setattr("solo_runner.config.parse_private_key", lambda pem: None)  # not a real key
     app = make_dispatcher(tmp_path, GITHUB_TOKEN="", GITHUB_APP_ID="1", GITHUB_APP_PRIVATE_KEY="key")
     conforms(state.config_view(app.config), schema.ConfigView)
 

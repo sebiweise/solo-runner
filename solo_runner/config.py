@@ -9,9 +9,11 @@ import fnmatch
 import os
 import platform
 import re
+import urllib.parse
 from dataclasses import dataclass, field
 
 from . import miniyaml
+from .appauth import parse_private_key
 
 
 class ConfigError(Exception):
@@ -172,7 +174,7 @@ LOCAL_DOCKER_SOCKET = "/var/run/docker.sock"
 
 def _secret(env, name: str) -> str:
     """NAME, or the contents of the file named in NAME_FILE. Removed from env either way."""
-    value = env.pop(name, "")
+    value = env.pop(name, "").strip()
     path = env.pop(f"{name}_FILE", "")
     if value and path:
         raise ConfigError(f"set {name} or {name}_FILE, not both")
@@ -207,6 +209,23 @@ def _bool(env, name: str, default: bool) -> bool:
 
 def _split(raw: str) -> list:
     return [item for item in raw.replace(",", " ").split() if item]
+
+
+def _url(env, name: str, default: str = "") -> str:
+    """An http(s) URL, or default if unset or empty. The value itself stays out of
+    the message: a ping URL holds a secret."""
+    value = env.get(name, "").strip() or default
+    if not value:
+        return ""
+    try:
+        parts = urllib.parse.urlsplit(value)
+        valid = parts.scheme in ("http", "https") and bool(parts.hostname)
+        _ = parts.port  # raises on a port that is no number
+    except ValueError:
+        valid = False
+    if not valid or any(char.isspace() for char in value):
+        raise ConfigError(f"{name} must be a URL starting with https:// or http://")
+    return value
 
 
 _REPO_KEYS = {"labels", "max_concurrent"}
@@ -294,6 +313,11 @@ def load(env=None) -> Config:
         raise ConfigError("GITHUB_TOKEN (or GITHUB_APP_ID with GITHUB_APP_PRIVATE_KEY_FILE) is not set")
     if config.app_id and not config.app_private_key:
         raise ConfigError("GITHUB_APP_ID is set, but GITHUB_APP_PRIVATE_KEY_FILE is not")
+    if config.app_id:
+        try:
+            parse_private_key(config.app_private_key)
+        except ValueError as err:  # KeyFormatError, or broken base64
+            raise ConfigError(f"GITHUB_APP_PRIVATE_KEY: {err}") from None
 
     repos = env.get("REPOS", "auto").strip()
     if repos.lower() not in ("", "auto"):
@@ -312,8 +336,8 @@ def load(env=None) -> Config:
     config.name_prefix = env.get("RUNNER_NAME_PREFIX", "").strip() or "solo-runner"
     config.work_dir = env.get("WORK_DIR", config.work_dir).rstrip("/") or config.work_dir
     config.runner_dir = env.get("RUNNER_DIR", config.runner_dir).rstrip("/") or config.runner_dir
-    config.slots_dir = env.get("SLOTS_DIR", config.runner_dir + "/_slots").rstrip("/")
-    config.heartbeat_url = env.get("HEARTBEAT_URL", "").strip()
+    config.slots_dir = env.get("SLOTS_DIR", "").rstrip("/") or config.runner_dir + "/_slots"
+    config.heartbeat_url = _url(env, "HEARTBEAT_URL")
     config.metrics_port = _int(env, "METRICS_PORT", 0, 0)
     if config.metrics_port > 65535:
         raise ConfigError(f"METRICS_PORT must be at most 65535, got {config.metrics_port}")
@@ -335,7 +359,7 @@ def load(env=None) -> Config:
     if config.webui_log_lines > 100000:
         raise ConfigError(f"WEBUI_LOG_LINES must be at most 100000, got {config.webui_log_lines}")
     _load_isolation(env, config)
-    config.api_url = env.get("GITHUB_API_URL", config.api_url).rstrip("/")
+    config.api_url = _url(env, "GITHUB_API_URL", config.api_url).rstrip("/")
     config.config_file = env.get("CONFIG_FILE", "").strip()
     if config.config_file:
         config.repo_settings = load_config_file(config.config_file)

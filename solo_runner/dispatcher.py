@@ -16,6 +16,7 @@ rate limit.
 import calendar
 import collections
 import fnmatch
+import http.client
 import os
 import queue
 import re
@@ -117,9 +118,11 @@ def filter_repos(repos, config: Config, public=None) -> list:
     for name, private, archived in repos:
         if archived:
             continue
+        # GitHub names ignore case, so a pattern in another case must exclude too.
+        lower = name.lower()
         if any(
-            fnmatch.fnmatch(name, pattern) or fnmatch.fnmatch(name.split("/", 1)[1], pattern)
-            for pattern in config.repo_exclude
+            fnmatch.fnmatchcase(lower, pattern) or fnmatch.fnmatchcase(lower.split("/", 1)[1], pattern)
+            for pattern in (pattern.lower() for pattern in config.repo_exclude)
         ):
             continue
         if not private and not config.allow_public_repos:
@@ -290,7 +293,9 @@ class Dispatcher:
             with urllib.request.urlopen(req, timeout=10):
                 pass
             self.heartbeat_state = {"at": time.time(), "ok": True, "error": ""}
-        except (urllib.error.URLError, OSError) as err:
+        except (urllib.error.URLError, OSError, http.client.HTTPException, ValueError) as err:
+            # Whatever the monitoring service answers, the round goes on: this
+            # runs before the round's jobs are started.
             log(f"heartbeat failed: {err}")
             self.heartbeat_state = {"at": time.time(), "ok": False, "error": str(err)}
 
