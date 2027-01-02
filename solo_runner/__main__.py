@@ -2,6 +2,7 @@
 
 import sys
 
+from . import handover
 from .config import ConfigError, load
 from .dispatcher import Dispatcher
 from .log import log, setup
@@ -9,6 +10,9 @@ from .metrics import serve
 
 
 def main() -> int:
+    handover.hand_over()
+    handover.protect_memory()
+    handover.take_over()
     try:
         config = load()
     except ConfigError as err:

@@ -17,7 +17,8 @@ configuration including environment variables. The metrics endpoint and the
 web UI (both off by default) answer without authentication, and every job can
 read them on `localhost`, including the logs of other repos' runners; the web
 UI is read-only and never shows tokens or keys. By default jobs run in
-solo-runner's container and share its file system on parallel slots. With
+solo-runner's container and share its file system on parallel slots, and a
+hostile job can get at the dispatcher's token through files or `sudo`. With
 `RUNNER_ISOLATION=container` the dispatcher itself needs Docker (the socket or
 a socket proxy) and is root-equivalent on the host; a socket proxy narrows but
 does not remove that, and `JOB_DOCKER=host` gives every job the host's socket.
