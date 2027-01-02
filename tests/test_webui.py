@@ -67,6 +67,22 @@ def test_log_buffer_wait_wakes_up_on_a_new_line():
     assert buffer.wait(0, 5) is True
 
 
+def test_line_numbers_rise_over_a_restart():
+    # A browser reconnects with the last number of the previous run.
+    try:
+        logmod.setup("text", 100)
+        for _ in range(3):
+            logmod.passthrough("before\n")
+        seen = logmod.buffer.last_seq
+        time.sleep(0.01)
+        logmod.setup("text", 100)
+        logmod.passthrough("after\n")
+        assert [line["text"] for line in logmod.buffer.since(seen)] == ["after"]
+        assert logmod.buffer.last_seq < 2**53  # exact in JavaScript
+    finally:
+        logmod.setup("text")
+
+
 def test_log_and_passthrough_fill_the_buffer(capsys):
     logmod.setup("text", 100)
     try:

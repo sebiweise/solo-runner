@@ -27,13 +27,20 @@ export function usePoll<T>(path: string, intervalMs: number): Polled<T> {
         timer = setTimeout(load, intervalMs);
         return;
       }
-      controller = new AbortController();
+      // A tab that becomes visible loads at once, maybe while a request is
+      // still under way. Only the newest one goes on and sets the next timer;
+      // otherwise each of them would keep polling.
+      controller?.abort();
+      const own = new AbortController();
+      controller = own;
       try {
-        setData(await getJSON<T>(path, controller.signal));
+        const answer = await getJSON<T>(path, own.signal);
+        if (own.signal.aborted) return;
+        setData(answer);
         setError(null);
         setUpdatedAt(Date.now() / 1000);
       } catch (err) {
-        if (stopped) return;
+        if (stopped || own.signal.aborted) return;
         setError(err instanceof Error ? err.message : String(err));
       }
       if (!stopped) timer = setTimeout(load, intervalMs);
@@ -68,6 +75,9 @@ export function useNow(intervalMs = 1000): number {
   return now;
 }
 
+/** Milliseconds until a log stream that the server refused is opened again. */
+const STREAM_RETRY = 5000;
+
 export type StreamState = "connecting" | "live" | "paused" | "offline";
 
 /**
@@ -87,6 +97,7 @@ export function useLogStream(paused: boolean, keep = 5000) {
     }
     let source: EventSource | undefined;
     let flush: ReturnType<typeof setInterval> | undefined;
+    let retry: ReturnType<typeof setTimeout> | undefined;
     let closed = false;
 
     const start = async () => {
@@ -102,14 +113,24 @@ export function useLogStream(paused: boolean, keep = 5000) {
         }
       }
       if (closed) return;
-      source = new EventSource(`api/logs/stream?after=${lastSeq.current}`);
-      source.onopen = () => setState("live");
-      source.onerror = () => setState("offline");
-      source.onmessage = (event: MessageEvent<string>) => {
-        const line = JSON.parse(event.data) as LogLine;
-        lastSeq.current = line.seq;
-        pending.current.push(line);
+      const open = () => {
+        const stream = new EventSource(`api/logs/stream?after=${lastSeq.current}`);
+        source = stream;
+        stream.onopen = () => setState("live");
+        stream.onerror = () => {
+          setState("offline");
+          // The browser reconnects after a lost connection, but gives up for
+          // good when the answer is an error: a reverse proxy's 502 while
+          // solo-runner restarts, or 503 for too many streams.
+          if (stream.readyState === EventSource.CLOSED) retry = setTimeout(open, STREAM_RETRY);
+        };
+        stream.onmessage = (event: MessageEvent<string>) => {
+          const line = JSON.parse(event.data) as LogLine;
+          lastSeq.current = line.seq;
+          pending.current.push(line);
+        };
       };
+      open();
       // Batch updates: a busy runner prints hundreds of lines a second.
       flush = setInterval(() => {
         if (pending.current.length === 0) return;
@@ -123,6 +144,7 @@ export function useLogStream(paused: boolean, keep = 5000) {
     return () => {
       closed = true;
       source?.close();
+      clearTimeout(retry);
       clearInterval(flush);
     };
   }, [paused, keep]);
