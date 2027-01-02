@@ -7,12 +7,12 @@ full disk, jobs nobody takes. Each returns a dict with id, level (error,
 warning, info, ok), title, detail and hint.
 """
 
-import calendar
 import os
 import re
 import shutil
 import time
 
+from ..github import parse_expiration
 from .schema import Check
 
 DOCKER_SOCKET = "/var/run/docker.sock"
@@ -27,19 +27,6 @@ RECENT = 3600  # runner errors within this many seconds count
 
 def _check(id_, level, title, detail="", hint=""):
     return {"id": id_, "level": level, "title": title, "detail": detail, "hint": hint}
-
-
-def parse_expiration(value: str):
-    """Unix time of GitHub's token expiration header ("2026-12-31 00:00:00 UTC"), or None."""
-    value = (value or "").strip()
-    for fmt in ("%Y-%m-%d %H:%M:%S UTC", "%Y-%m-%d %H:%M:%S %z"):
-        try:
-            parsed = time.strptime(value, fmt)
-        except ValueError:
-            continue
-        offset = (parsed.tm_gmtoff or 0) if fmt.endswith("%z") else 0
-        return calendar.timegm(parsed) - offset
-    return None
 
 
 def token(dispatcher, now):

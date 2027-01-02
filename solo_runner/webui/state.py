@@ -10,7 +10,7 @@ import shutil
 import socket
 import time
 
-from .. import __version__
+from .. import running_version
 from .schema import ConfigView, HistoryEntry, Host, Repo, Status
 
 SECRET = "set (hidden)"
@@ -138,7 +138,7 @@ def status(dispatcher) -> Status:
     ):
         totals[key] = sum(_sum(metrics, name).values())
     return {
-        "version": os.environ.get("SOLO_RUNNER_VERSION") or __version__,
+        "version": running_version(),
         "mode": config.mode,
         "isolation": config.runner_isolation,
         "now": time.time(),

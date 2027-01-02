@@ -7,9 +7,9 @@ counters below plus gauges read from the dispatcher at scrape time.
 import threading
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 
-from . import __version__
+from . import running_version
 
-# Upper bounds in seconds: GitHub keeps a job queued for up to 24 hours.
+# Upper bounds in seconds, for both histograms: GitHub keeps a job queued for up to 24 hours.
 WAIT_BUCKETS = (5, 15, 30, 60, 120, 300, 600, 1800, 3600, 7200, 21600, 86400)
 
 # name -> (type, help)
@@ -27,6 +27,11 @@ DEFINITIONS = {
     "solo_runner_runners_started_total": ("counter", "Just-in-time runners registered, per repo."),
     "solo_runner_jobs_started_total": ("counter", "Jobs a runner picked up, per repo."),
     "solo_runner_jobs_finished_total": ("counter", "Jobs whose runner exited after running them, per repo."),
+    "solo_runner_job_results_total": (
+        "counter",
+        "Finished jobs by result (succeeded, failed, canceled; unknown if the runner printed none), per repo.",
+    ),
+    "solo_runner_job_duration_seconds": ("histogram", "Time from a runner starting its job to the runner's exit."),
     "solo_runner_runners_idle_total": ("counter", "Runners removed because no job came within IDLE_TIMEOUT, per repo."),
     "solo_runner_runner_errors_total": ("counter", "Runners that failed, or ended without taking a job, per repo."),
     "solo_runner_job_wait_seconds": ("histogram", "Time from a job being queued to a runner being started for it."),
@@ -34,6 +39,10 @@ DEFINITIONS = {
     "solo_runner_github_errors_total": (
         "counter",
         "Failed GitHub API requests, by HTTP status, or 'network' when no answer came.",
+    ),
+    "solo_runner_token_expiration_timestamp_seconds": (
+        "gauge",
+        "Unix time at which the token expires; missing for GitHub Apps and tokens without an expiry date.",
     ),
     "solo_runner_github_rate_limit_remaining": ("gauge", "X-RateLimit-Remaining of the last API answer."),
 }
@@ -56,7 +65,7 @@ def _number(value) -> str:
 
 
 class Metrics:
-    """Thread-safe counters, gauges and one kind of histogram.
+    """Thread-safe counters, gauges and histograms (all with WAIT_BUCKETS).
 
     `collect` is called at scrape time and returns (name, labels_dict, value)
     for gauges whose value lives elsewhere (the dispatcher's slots, say).
@@ -112,7 +121,7 @@ class Metrics:
             for (name, labels), value in self._values.items():
                 series.setdefault(name, []).append((labels, value))
             histograms = {name: list(hist) for name, hist in self._histograms.items()}
-        series.setdefault("solo_runner_info", []).append(((("version", __version__),), 1))
+        series.setdefault("solo_runner_info", []).append(((("version", running_version()),), 1))
         if self.collect:
             for name, labels, value in self.collect():
                 series.setdefault(name, []).append((tuple(sorted(labels.items())), value))
