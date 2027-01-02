@@ -154,6 +154,7 @@ def status(dispatcher) -> Status:
             "items": slots,
         },
         "queued_total": sum(queued.values()),
+        "draining": dispatcher.draining(),
         "last_full_scan_at": last_scan,
         "last_round_at": dispatcher.last_round_at(),
         "heartbeat": dispatcher.heartbeat_state or None,

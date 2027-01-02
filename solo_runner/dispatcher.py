@@ -256,6 +256,9 @@ class Dispatcher:
         self._slots = {}
         self._lock = threading.Lock()
         self._stopping = threading.Event()
+        # SIGUSR1: no new runners, running jobs finish (before an update).
+        self._draining = threading.Event()
+        self._drained_logged = False
         # Set when a slot frees up, so the next job starts without waiting
         # for the rest of POLL_INTERVAL.
         self._wake = threading.Event()
@@ -577,6 +580,7 @@ class Dispatcher:
             reader.start()
 
             deadline = time.monotonic() + config.idle_timeout
+            release_tried = False
             while slot.process.poll() is None:
                 if not slot.got_job.is_set() and time.monotonic() > deadline:
                     log(
@@ -587,6 +591,12 @@ class Dispatcher:
                     slot.outcome = "idle"
                     slot.process.terminate()
                     break
+                if self._draining.is_set() and not slot.got_job.is_set() and not release_tried:
+                    release_tried = True
+                    if self._release_idle(slot):
+                        slot.outcome = "stopped"
+                        slot.process.terminate()
+                        break
                 if self._stopping.wait(1):
                     slot.outcome = "stopped"
                     slot.process.terminate()
@@ -618,6 +628,18 @@ class Dispatcher:
             if slot.runner_id is not None:
                 log(f"{slot.repo}: runner {slot.name} finished", slot=slot.index)
 
+    def _release_idle(self, slot: Slot) -> bool:
+        """Unregister a runner without a job, so it can be stopped. False if GitHub
+        refuses, as it does for a runner it has just given a job: that job then
+        runs to its end, and a runner that really is idle ends after IDLE_TIMEOUT."""
+        try:
+            self.unregister_runner(slot)
+        except (GitHubError, OSError) as err:
+            log(f"{slot.repo}: draining, but runner {slot.name} stays: {describe(err)}", slot=slot.index)
+            return False
+        log(f"{slot.repo}: draining, stopping idle runner {slot.name}", slot=slot.index)
+        return True
+
     # --- metrics ----------------------------------------------------------
 
     def _gauges(self):
@@ -628,6 +650,7 @@ class Dispatcher:
             ("solo_runner_slots_busy", {}, busy),
             ("solo_runner_slots_free", {}, max(0, self.config.max_concurrent - busy)),
             ("solo_runner_repos_served", {}, len(self.repos)),
+            ("solo_runner_draining", {}, int(self.draining())),
         ]
         expires = parse_expiration(getattr(self.github, "token_expiration", ""))
         if expires is not None:
@@ -674,6 +697,32 @@ class Dispatcher:
         # Taking the same lock here would hang for good, so another thread does it.
         threading.Thread(target=self.stop, args=(signum,), name="stop", daemon=True).start()
 
+    def on_drain_signal(self, _signum, _frame) -> None:
+        # Not in the handler itself, for the same reason as in on_signal().
+        threading.Thread(target=self.toggle_drain, name="drain", daemon=True).start()
+
+    def draining(self) -> bool:
+        return self._draining.is_set()
+
+    def toggle_drain(self) -> None:
+        """Start draining, or end it again."""
+        if self._draining.is_set():
+            self._draining.clear()
+            log("draining ended, taking jobs again")
+        else:
+            self._drained_logged = False
+            self._draining.set()
+            log(f"draining: no new runners, waiting for {self.active()} to finish")
+        self._wake.set()
+
+    def note_drained(self) -> None:
+        """Say once that nothing runs any more. Called by the main loop, which is
+        also what starts runners, so none can start in between."""
+        if self._draining.is_set() and not self._drained_logged and self.active() == 0:
+            self._drained_logged = True
+            # It does not exit: `restart: unless-stopped` would start the old image again.
+            log("drained: no runner left, safe to stop or update")
+
     def stop(self, signum=None) -> None:
         """Ask the main loop and every slot to end; each slot stops its own runner."""
         if signum is not None:
@@ -716,7 +765,7 @@ class Dispatcher:
         if ok:
             self.heartbeat()
         free = self.config.max_concurrent - self.active()
-        if free <= 0:
+        if free <= 0 or self._draining.is_set():
             return
         jobs = [job for job in jobs if not self.held_back(job["repo"])]
         picked = pick_jobs(jobs, self.idle_per_repo(), free, self.room_per_repo())
@@ -733,6 +782,7 @@ class Dispatcher:
     def run(self) -> None:
         signal.signal(signal.SIGTERM, self.on_signal)
         signal.signal(signal.SIGINT, self.on_signal)
+        signal.signal(signal.SIGUSR1, self.on_drain_signal)
         cfg = self.config
         log(
             f"solo-runner starting: max {cfg.max_concurrent} concurrent, labels {','.join(cfg.runner_labels)},"
@@ -743,6 +793,7 @@ class Dispatcher:
         os.makedirs(cfg.work_dir, exist_ok=True)
         self.launcher.startup()
         while not self._stopping.is_set():
+            self.note_drained()
             try:
                 self.refresh_repos(force=True)
                 break
@@ -756,6 +807,7 @@ class Dispatcher:
         except Exception as err:  # noqa: BLE001 - only housekeeping
             log(f"could not remove stale runners: {describe(err)}")
         while not self._stopping.is_set():
+            self.note_drained()
             try:
                 self.tick()
             except Exception as err:  # noqa: BLE001 - the loop must survive any single round

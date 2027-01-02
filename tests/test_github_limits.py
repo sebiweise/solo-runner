@@ -52,7 +52,7 @@ def refused(status, headers, body=b""):
 @pytest.mark.parametrize(
     ("status", "headers", "body", "wait"),
     [
-        (403, {"X-RateLimit-Remaining": "0", "X-RateLimit-Reset": str(int(time.time()) + 900)}, b"", 900),
+        (403, {"X-RateLimit-Remaining": "0", "X-RateLimit-Reset": "in 900 s"}, b"", 900),
         (403, {"Retry-After": "120", "X-RateLimit-Remaining": "4000"}, b"", 120),
         (403, {}, b"You have exceeded a secondary rate limit", github.RATE_LIMIT_WAIT),
         (429, {}, b"", github.RATE_LIMIT_WAIT),
@@ -60,6 +60,8 @@ def refused(status, headers, body=b""):
     ],
 )
 def test_rate_limited_requests_are_held_back(status, headers, body, wait):
+    if "X-RateLimit-Reset" in headers:  # from now, not from when pytest collected the tests
+        headers = {**headers, "X-RateLimit-Reset": str(int(time.time()) + wait)}
     gh, calls = refused(status, headers, body)
     with pytest.raises(GitHubError, match=f"HTTP {status}"):
         gh.request("GET", "/repos/me/a")

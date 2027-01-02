@@ -85,7 +85,7 @@ export function App() {
             {offline
               ? "offline"
               : s
-                ? `${s.slots.busy}/${s.slots.max} busy · up ${duration(now - s.started_at)}`
+                ? `${s.draining ? (s.slots.busy > 0 ? "draining · " : "drained · ") : ""}${s.slots.busy}/${s.slots.max} busy · up ${duration(now - s.started_at)}`
                 : "connecting…"}
           </span>
         </div>

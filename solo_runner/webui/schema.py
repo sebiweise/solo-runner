@@ -154,6 +154,7 @@ class Status(TypedDict):
     idle_timeout: int
     slots: SlotSummary
     queued_total: int
+    draining: bool
     last_full_scan_at: float | None
     last_round_at: float
     heartbeat: Heartbeat | None
