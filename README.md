@@ -58,6 +58,7 @@ The step-by-step flow is in [How it works](#how-it-works).
 - [Jobs that use Docker](#jobs-that-use-docker)
 - [Runner isolation](#runner-isolation)
 - [Monitoring](#monitoring)
+- [Updating without killing jobs](#updating-without-killing-jobs)
 - [Web UI](#web-ui)
 - [Several hosts and scale set mode (experimental)](#several-hosts-and-scale-set-mode-experimental)
 - [Bring your own runner image](#bring-your-own-runner-image)
@@ -388,6 +389,7 @@ costs a second or two per job. A custom `RUNNER_IMAGE` needs the runner in
 | Metric | Type | Meaning |
 | --- | --- | --- |
 | `solo_runner_slots_max`, `_busy`, `_free` | gauge | `MAX_CONCURRENT`, runners that exist now, slots left. |
+| `solo_runner_draining` | gauge | 1 while [draining](#updating-without-killing-jobs). |
 | `solo_runner_repos_served` | gauge | Repos being polled. |
 | `solo_runner_jobs_queued{repo}` | gauge | Matching queued jobs in the last scan, also while all slots are busy. |
 | `solo_runner_last_scan_timestamp_seconds` | gauge | Last scan in which every repo answered. |
@@ -411,6 +413,24 @@ Example alerts: `time() - solo_runner_last_scan_timestamp_seconds > 600`
 (jobs wait long: raise `MAX_CONCURRENT`),
 `solo_runner_token_expiration_timestamp_seconds - time() < 14 * 86400`
 (create a new token).
+
+## Updating without killing jobs
+
+`docker compose up -d` with a new image stops the container, and with it the
+jobs that are running. To let them finish first, drain solo-runner:
+
+```bash
+docker compose pull
+docker compose kill -s SIGUSR1 solo-runner       # no new jobs from now on
+docker compose logs -f --since 10s solo-runner   # wait for "drained: ...", then Ctrl+C
+docker compose up -d
+```
+
+Runners without a job are removed at once, running jobs go on to their end.
+Jobs queued meanwhile wait at GitHub and run after the update. solo-runner does
+not exit by itself, because Docker would then start the old image again. A
+second SIGUSR1 takes it back to work. The web UI and the metric
+`solo_runner_draining` show the state.
 
 ## Web UI
 

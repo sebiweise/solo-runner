@@ -193,7 +193,9 @@ class ScaleSetDispatcher(Dispatcher):
 
     def capacity_for(self, repo: str) -> int:
         """What the repo's listener reports to GitHub: this host's free slots,
-        or fewer if the repo has its own max_concurrent."""
+        or fewer if the repo has its own max_concurrent. None while draining."""
+        if self.draining():
+            return 0
         free = self.config.max_concurrent - self.active()
         limit = self.config.max_concurrent_for(repo)
         if limit is not None:
@@ -217,7 +219,7 @@ class ScaleSetDispatcher(Dispatcher):
         """Start a runner for the repo with the oldest waiting job, while slots are free.
         A started slot counts for its repo at once (needs() subtracts it)."""
         with self._schedule_lock:
-            while self.config.max_concurrent - self.active() > 0:
+            while self.config.max_concurrent - self.active() > 0 and not self.draining():
                 candidates = [(oldest, repo) for oldest, repo in self.needs() if self._room(repo)]
                 if not candidates:
                     return
@@ -298,6 +300,7 @@ class ScaleSetDispatcher(Dispatcher):
     def run(self) -> None:
         signal.signal(signal.SIGTERM, self.on_signal)
         signal.signal(signal.SIGINT, self.on_signal)
+        signal.signal(signal.SIGUSR1, self.on_drain_signal)
         cfg = self.config
         log(
             f"solo-runner starting in scale set mode (experimental): max {cfg.max_concurrent} concurrent,"
@@ -306,6 +309,7 @@ class ScaleSetDispatcher(Dispatcher):
         os.makedirs(cfg.work_dir, exist_ok=True)
         self.launcher.startup()
         while not self._stopping.is_set():
+            self.note_drained()
             try:
                 self.refresh_repos(force=True)
                 break
@@ -319,6 +323,7 @@ class ScaleSetDispatcher(Dispatcher):
         except Exception as err:  # noqa: BLE001 - only housekeeping
             log(f"could not remove stale runners: {describe(err)}")
         while not self._stopping.is_set():
+            self.note_drained()
             try:
                 self.rediscover()
                 self.sync_listeners()

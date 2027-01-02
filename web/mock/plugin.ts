@@ -47,6 +47,7 @@ function status(): Status {
       ],
     },
     queued_total: 3,
+    draining: false,
     last_full_scan_at: t - 12,
     last_round_at: t - 12,
     heartbeat: { at: t - 40, ok: true, error: "" },
