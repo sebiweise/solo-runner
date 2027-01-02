@@ -105,6 +105,7 @@ def test_runner_image_defaults_to_the_own_release(tmp_path):
     "extra, message",
     [
         ({"RUNNER_ISOLATION": "vm"}, "RUNNER_ISOLATION must be process or container"),
+        ({"RUNNER_IMAGE_PULL": "never"}, "RUNNER_IMAGE_PULL must be missing or always"),
         ({"JOB_DOCKER": "yes"}, "JOB_DOCKER must be none or host"),
         ({"JOB_DOCKER_SOCKET": "docker.sock"}, "absolute path"),
         ({"JOB_DOCKER_GID": "docker"}, "group id"),
@@ -180,6 +181,23 @@ def test_prepare_and_cleanup(tmp_path):
     assert list(work.iterdir()) == []
     docker.fail["rm"] = "Error: No such container: test-app-1-0"
     launcher.cleanup(slot())  # already gone: fine
+
+
+def test_the_image_is_pulled_before_a_job_only_if_asked_for(tmp_path, monkeypatch):
+    lines = []
+    monkeypatch.setattr("solo_runner.launcher.log", lambda message, **_: lines.append(message))
+    launcher, docker = make(tmp_path)
+    launcher.prepare(slot())
+    assert docker.calls == []
+
+    launcher, docker = make(tmp_path, RUNNER_IMAGE="my-runner:latest", RUNNER_IMAGE_PULL="Always")
+    launcher.prepare(slot())
+    assert docker.calls == [["pull", "--quiet", "my-runner:latest"]]
+    assert lines == []
+
+    docker.fail["pull"] = "Error response from daemon: registry unreachable"
+    launcher.prepare(slot())  # the job runs in the local image
+    assert "using the local one" in lines[0] and "registry unreachable" in lines[0]
 
 
 def test_start_fails_with_dockers_message(tmp_path):

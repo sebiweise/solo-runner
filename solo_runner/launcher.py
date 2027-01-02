@@ -389,6 +389,18 @@ class ContainerLauncher:
             # Created here, as uid 1001, so the bind mount does not create it
             # as root on the host. Needs WORK_DIR mounted at the same path.
             clear_dir(self._host_work(slot))
+        if self.config.runner_image_pull == "always":
+            self._pull(slot)
+
+    def _pull(self, slot) -> None:
+        """Get the newest image of RUNNER_IMAGE's tag. Before the runner is
+        registered, so a slow download does not use up its IDLE_TIMEOUT. Not
+        `docker run --pull always`: that fails when the registry is down,
+        although the image of the last job is still here."""
+        try:
+            self.docker("pull", "--quiet", self.config.runner_image, timeout=RUN_TIMEOUT)
+        except LauncherError as err:
+            log(f"{slot.repo}: could not pull {self.config.runner_image}, using the local one: {err}", slot=slot.index)
 
     def run_args(self, slot, jit_config: str) -> list:
         """The `docker run` arguments for one runner (without the leading 'docker')."""

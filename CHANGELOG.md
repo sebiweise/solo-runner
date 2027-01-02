@@ -8,6 +8,8 @@ releases.
 
 ### Added
 
+- `RUNNER_IMAGE_PULL=always` pulls `RUNNER_IMAGE` before every job, for a tag
+  that moves, like `:latest`. The default `missing` works as before.
 - Metrics `solo_runner_job_results_total{repo,result}`,
   `solo_runner_job_duration_seconds` and
   `solo_runner_token_expiration_timestamp_seconds`.
