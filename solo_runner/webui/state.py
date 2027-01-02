@@ -231,6 +231,7 @@ def config_view(config) -> ConfigView:
     if config.runner_isolation == "container":
         settings += [
             plain("RUNNER_IMAGE", config.runner_image),
+            plain("RUNNER_IMAGE_PULL", config.runner_image_pull),
             (
                 "DOCKER_HOST",
                 os.environ.get("DOCKER_HOST", "") or "unix:///var/run/docker.sock (default)",

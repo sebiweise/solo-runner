@@ -195,6 +195,7 @@ with the `_FILE` suffix (`GITHUB_TOKEN_FILE`, `GITHUB_APP_PRIVATE_KEY_FILE`).
 | `WEBUI_LOG_LINES` | `2000` | Log lines the web UI keeps in memory (100 to 100000). |
 | `RUNNER_ISOLATION` | `process` | `process`: jobs run in solo-runner's container. `container`: each job in a fresh container of its own. See [Runner isolation](#runner-isolation). |
 | `RUNNER_IMAGE` | the running release | `container` only: image of the job containers, e.g. your own (see [Bring your own runner image](#bring-your-own-runner-image)). Required for builds without a release version. |
+| `RUNNER_IMAGE_PULL` | `missing` | `container` only: `missing` pulls `RUNNER_IMAGE` only if the host does not have it, `always` asks the registry before every job. Use `always` for a tag that moves, like `:latest`. |
 | `JOB_DOCKER` | `none` | `container` only: `host` mounts the host's Docker socket into every job container. Read [Security](#security) first. |
 | `JOB_DOCKER_SOCKET` | `/var/run/docker.sock` | `container` only: path of the Docker socket **on the host**, for `JOB_DOCKER=host`. |
 | `JOB_DOCKER_GID` | of the mounted socket | `container` only: the host's docker group, for `JOB_DOCKER=host` when solo-runner reaches Docker through a proxy. |
@@ -369,6 +370,12 @@ Each job container is named like its runner and labelled
 removes the ones a crash left behind when it starts. Starting a container
 costs a second or two per job. A custom `RUNNER_IMAGE` needs the runner in
 `RUNNER_DIR` and its `run.sh` (the image's entrypoint is replaced).
+
+Docker keeps the image it has for a tag. If `RUNNER_IMAGE` is a tag that moves
+(`my-runner:latest`), set `RUNNER_IMAGE_PULL=always`, or the jobs stay on the
+version of the first pull until GitHub refuses its runner as too old. If the
+registry does not answer, the job runs in the local image and the log says so.
+Old versions stay on the host until you delete them (`docker image prune`).
 
 ## Monitoring
 

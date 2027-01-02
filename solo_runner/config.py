@@ -73,6 +73,7 @@ class Config:
     # RUNNER_ISOLATION=container (launcher.py): one container per runner.
     runner_isolation: str = "process"
     runner_image: str = ""
+    runner_image_pull: str = "missing"  # missing, or always: ask the registry before every job
     job_docker: str = "none"  # none, or host: the host's Docker socket in every job container
     job_docker_socket: str = "/var/run/docker.sock"
     job_docker_gid: str = ""
@@ -147,6 +148,7 @@ SETTINGS = (
     "WEBUI_LOG_LINES",
     "RUNNER_ISOLATION",
     "RUNNER_IMAGE",
+    "RUNNER_IMAGE_PULL",
     "JOB_DOCKER",
     "JOB_DOCKER_SOCKET",
     "JOB_DOCKER_GID",
@@ -159,6 +161,7 @@ SETTINGS = (
 # Settings that only apply to RUNNER_ISOLATION=container.
 CONTAINER_SETTINGS = (
     "RUNNER_IMAGE",
+    "RUNNER_IMAGE_PULL",
     "JOB_DOCKER",
     "JOB_DOCKER_SOCKET",
     "JOB_DOCKER_GID",
@@ -397,6 +400,9 @@ def _load_isolation(env, config: Config) -> None:
     config.runner_image = env.get("RUNNER_IMAGE", "").strip() or default_image
     if not config.runner_image:
         raise ConfigError("RUNNER_ISOLATION=container needs RUNNER_IMAGE (this build has no release version)")
+    config.runner_image_pull = env.get("RUNNER_IMAGE_PULL", "").strip().lower() or "missing"
+    if config.runner_image_pull not in ("missing", "always"):
+        raise ConfigError(f"RUNNER_IMAGE_PULL must be missing or always, got {config.runner_image_pull!r}")
 
     config.job_docker = env.get("JOB_DOCKER", "").strip().lower() or "none"
     if config.job_docker not in ("none", "host"):
