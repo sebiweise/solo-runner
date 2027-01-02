@@ -23,7 +23,7 @@ import threading
 import time
 
 from .config import Config
-from .dispatcher import Dispatcher, Slot, queued_seconds
+from .dispatcher import Dispatcher, Slot, describe, queued_seconds
 from .github import GitHubError
 from .log import log
 from .scaleset import ScaleSetService, parse_jobs
@@ -31,6 +31,9 @@ from .scaleset import ScaleSetService, parse_jobs
 # A listener that has not completed a poll for this long counts as unhealthy
 # (one poll is held ~50 s by GitHub, POLL_TIMEOUT at most).
 HEALTHY_WITHIN = 180
+# Seconds for deleting all scale sets when solo-runner stops: Docker kills the
+# container after stop_grace_period (30 s in compose.yaml).
+CLOSE_TIMEOUT = 10
 
 
 def queue_seconds(queue_time: str, now: float):
@@ -139,13 +142,28 @@ class Listener(threading.Thread):
                     self.service.delete_message(self.session, message["messageId"])
                     self.last_id = message["messageId"]
                 self.dispatcher.wake()
-            except (GitHubError, OSError, KeyError, TypeError, ValueError) as err:
+            except Exception as err:  # noqa: BLE001 - nobody starts a listener again that has ended
                 if self.stopping.is_set():
                     break
-                log(f"{self.repo}: scale set listener: {err}; retrying in {retry}s")
-                if getattr(err, "status", 0) == 404:
+                log(f"{self.repo}: scale set listener: {describe(err)}; retrying in {retry}s")
+                status = getattr(err, "status", 0)
+                if status == 404:
                     self.session = None  # set or session deleted elsewhere
+                elif status == 401 and self.session is not None:
+                    self.drop_session()
                 self.stopping.wait(retry)
+
+    def drop_session(self) -> None:
+        """Give up a session whose queue token GitHub neither accepts nor renews;
+        the next round opens a new one."""
+        session, self.session = self.session, None
+        try:
+            self.service.delete_session(self.scale_set["id"], session)
+        except (GitHubError, OSError) as err:
+            log(f"{self.repo}: could not delete the expired session: {err}")
+            # It may still be open. open() then finds it and must take it for
+            # one of ours, not for another host's.
+            self.opened = False
 
     def close(self, delete: bool = True) -> None:
         """End the session and, by default, delete the set: like polling mode,
@@ -255,6 +273,19 @@ class ScaleSetDispatcher(Dispatcher):
             ("solo_runner_jobs_queued", {"repo": repo}, queued.get(repo, 0)) for repo in self.repos
         ]
 
+    def close_listeners(self) -> None:
+        """Delete all scale sets, at the same time: one after the other, many
+        repos would take longer than Docker waits."""
+        threads = [
+            threading.Thread(target=listener.close, name=f"close-{repo}", daemon=True)
+            for repo, listener in list(self.listeners.items())
+        ]
+        for thread in threads:
+            thread.start()
+        deadline = time.monotonic() + CLOSE_TIMEOUT
+        for thread in threads:
+            thread.join(timeout=max(0.0, deadline - time.monotonic()))
+
     # --- main loop --------------------------------------------------------
 
     def stop(self, signum=None, _frame=None) -> None:
@@ -276,10 +307,15 @@ class ScaleSetDispatcher(Dispatcher):
             try:
                 self.refresh_repos(force=True)
                 break
-            except (GitHubError, OSError, KeyError, ValueError) as err:
-                log(f"cannot list repos: {err}; retrying in {cfg.poll_interval}s")
+            except Exception as err:  # noqa: BLE001 - an odd answer must not end the dispatcher
+                log(f"cannot list repos: {describe(err)}; retrying in {cfg.poll_interval}s")
                 self._stopping.wait(cfg.poll_interval)
-        self.remove_stale_runners()
+        self._last_round = time.monotonic()
+        threading.Thread(target=self._watchdog, name="watchdog", daemon=True).start()
+        try:
+            self.remove_stale_runners()
+        except Exception as err:  # noqa: BLE001 - only housekeeping
+            log(f"could not remove stale runners: {describe(err)}")
         while not self._stopping.is_set():
             try:
                 self.refresh_repos()
@@ -288,9 +324,9 @@ class ScaleSetDispatcher(Dispatcher):
                 if self.listeners and self.healthy():
                     self.metrics.set("solo_runner_last_scan_timestamp_seconds", time.time())
                     self.heartbeat()
-            except (GitHubError, OSError, KeyError, ValueError) as err:
-                log(f"error: {err}")
-            self._last_round = time.monotonic()  # no watchdog here; the web UI shows it
+            except Exception as err:  # noqa: BLE001 - the loop must survive any single round
+                log(f"error: {describe(err)}")
+            self._last_round = time.monotonic()
             self._wake.wait(cfg.poll_interval)
             self._wake.clear()
         deadline = time.monotonic() + 30
@@ -298,6 +334,5 @@ class ScaleSetDispatcher(Dispatcher):
             threads = [slot.thread for slot in self._slots.values() if slot.thread]
         for thread in threads:
             thread.join(timeout=max(0.0, deadline - time.monotonic()))
-        for listener in list(self.listeners.values()):
-            listener.close()
+        self.close_listeners()
         log("stopped")

@@ -12,6 +12,7 @@ Actions service.
 """
 
 import base64
+import http.client
 import json
 import threading
 import time
@@ -68,10 +69,17 @@ class ScaleSetService:
         for name, value in (headers or {}).items():
             req.add_header(name, value)
         try:
-            with self._open(req, timeout=timeout) as resp:
-                status, raw = getattr(resp, "status", 200), resp.read()
-        except urllib.error.HTTPError as err:
-            status, raw = err.code, err.read()
+            try:
+                with self._open(req, timeout=timeout) as resp:
+                    status, raw = getattr(resp, "status", 200), resp.read()
+            except urllib.error.HTTPError as err:
+                status, raw = err.code, err.read()
+        except http.client.HTTPException as err:
+            # IncompleteRead, BadStatusLine ...: not OSErrors, so the callers
+            # would not catch them (see GitHub.request). The query of the
+            # message queue's URL is left out of the message.
+            where = url.partition("?")[0]
+            raise ScaleSetError(f"{self.repo}: {method} {where}: broken answer: {type(err).__name__}") from None
         text = raw.decode("utf-8-sig", "replace") if raw else ""
         try:
             return status, (json.loads(text) if text else None)
