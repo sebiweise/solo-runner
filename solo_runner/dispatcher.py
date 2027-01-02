@@ -38,6 +38,7 @@ from .log import log, passthrough
 from .metrics import Metrics
 
 HEARTBEAT_EVERY = 60
+RUNNER_NAME_MAX = 64  # GitHub allows no more characters
 # A scan that takes longer counts the repos that have not answered as failed.
 SCAN_TIMEOUT = 120
 # The main loop must finish a round at least this often (or 10 POLL_INTERVALs,
@@ -144,6 +145,23 @@ def queued_seconds(created_at: str, now: float) -> float | None:
     except (TypeError, ValueError):
         return None
     return max(0.0, now - created)
+
+
+def runner_name(prefix: str, repo: str, started: int, index: int) -> str:
+    """<prefix>-<repo>-<time>-<slot>, at most the 64 characters GitHub allows.
+
+    Only the repo is shortened: time and slot make the name unique, and GitHub
+    refuses a second runner with the same name (so does Docker, for its container).
+    """
+    tail = f"-{started}-{index}"
+    return f"{prefix}-{repo.split('/', 1)[1]}"[: RUNNER_NAME_MAX - len(tail)] + tail
+
+
+def is_own_runner(name: str, prefix: str, repo: str) -> bool:
+    """True if this host named the runner. Comparing the prefix alone is not
+    enough: `solo-runner` also starts the names of a host called `solo-runner-2`."""
+    match = re.fullmatch(r".+-(\d{10,})-(\d+)", name)
+    return bool(match) and name == runner_name(prefix, repo, int(match.group(1)), int(match.group(2)))
 
 
 class Slot:
@@ -474,8 +492,7 @@ class Dispatcher:
         launcher = self.launcher
         try:
             launcher.prepare(slot)
-            short = slot.repo.split("/", 1)[1]
-            slot.name = f"{config.name_prefix}-{short}-{int(time.time())}-{slot.index}"[:64]
+            slot.name = runner_name(config.name_prefix, slot.repo, int(time.time()), slot.index)
             jit = self.register_runner(slot, launcher.work_folder(slot))
             slot.runner_id = jit["runner"]["id"]
             self.metrics.inc("solo_runner_runners_started_total", repo=slot.repo)
@@ -560,11 +577,11 @@ class Dispatcher:
 
     def remove_stale_runners(self) -> None:
         """Offline runners from an earlier run of this host (crash, kill -9)."""
-        prefix = f"{self.config.name_prefix}-"
         for repo in self.repos:
             try:
                 for runner in self.github.runners(repo):
-                    if runner.get("name", "").startswith(prefix) and runner.get("status") == "offline":
+                    own = is_own_runner(runner.get("name", ""), self.config.name_prefix, repo)
+                    if own and runner.get("status") == "offline":
                         self.github.delete_runner(repo, runner["id"])
                         log(f"{repo}: removed stale runner {runner['name']}")
             except (GitHubError, OSError) as err:
