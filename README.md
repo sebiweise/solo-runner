@@ -179,7 +179,7 @@ with the `_FILE` suffix (`GITHUB_TOKEN_FILE`, `GITHUB_APP_PRIVATE_KEY_FILE`).
 | `GITHUB_APP_ID` | – | GitHub App instead of a PAT, with `GITHUB_APP_PRIVATE_KEY_FILE`. |
 | `GITHUB_APP_INSTALLATION_ID` | auto | Only needed if the app has more than one installation. |
 | `REPOS` | `auto` | `auto`, or a list of `owner/repo` separated by spaces or commas. |
-| `REPO_EXCLUDE` | – | Glob patterns matched against `owner/repo` and `repo`, e.g. `*-archive`. |
+| `REPO_EXCLUDE` | – | Glob patterns matched against `owner/repo` and `repo`, e.g. `*-archive`. Upper and lower case do not matter. |
 | `ALLOW_PUBLIC_REPOS` | `false` | Serve public repos too. Read [Security](#security) first. |
 | `LABELS` | – | Extra labels. Jobs must ask for all of them (strongly recommended, so the runner only takes jobs meant for it). `self-hosted`, `linux` and the architecture (`x64`/`arm64`) are always set. |
 | `MAX_CONCURRENT` | `1` | Jobs running at the same time on this host, across all repos. |
