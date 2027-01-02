@@ -310,6 +310,13 @@ def load(env=None) -> Config:
     config.idle_timeout = _int(env, "IDLE_TIMEOUT", 300, 30)
     config.discovery_interval = _int(env, "DISCOVERY_INTERVAL", 600, 60)
     config.name_prefix = env.get("RUNNER_NAME_PREFIX", "").strip() or "solo-runner"
+    # It starts the names of runners (at most 64 characters, with repo, time and
+    # slot behind it) and containers, and is the name of the scale sets.
+    if not re.fullmatch(r"[a-zA-Z0-9][a-zA-Z0-9_.-]{0,39}", config.name_prefix):
+        raise ConfigError(
+            "RUNNER_NAME_PREFIX must be 1 to 40 letters, digits, '.', '_' or '-' and start with a letter or digit,"
+            f" got {config.name_prefix!r}"
+        )
     config.work_dir = env.get("WORK_DIR", config.work_dir).rstrip("/") or config.work_dir
     config.runner_dir = env.get("RUNNER_DIR", config.runner_dir).rstrip("/") or config.runner_dir
     config.slots_dir = env.get("SLOTS_DIR", config.runner_dir + "/_slots").rstrip("/")

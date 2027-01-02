@@ -203,7 +203,7 @@ with the `_FILE` suffix (`GITHUB_TOKEN_FILE`, `GITHUB_APP_PRIVATE_KEY_FILE`).
 | `DOCKER_HOST` | the socket | `container` only: how solo-runner reaches Docker, e.g. `tcp://socket-proxy:2375`. |
 | `LOG_FORMAT` | `text` | `text` or `json` (one object per line, runner output included). |
 | `RUNNER_TRACE` | `false` | Also log the runner's internal trace (`[RUNNER ...]`/`[WORKER ...]` lines, thousands per job). For debugging the runner itself. |
-| `RUNNER_NAME_PREFIX` | `solo-runner` | Runner names are `<prefix>-<repo>-<time>-<slot>`. Give each host its own prefix if several run against the same repos. |
+| `RUNNER_NAME_PREFIX` | `solo-runner` | Runner names are `<prefix>-<repo>-<time>-<slot>`, with a long repo name cut so that they fit GitHub's 64 characters. At most 40 letters, digits, `.`, `_` and `-`. Give each host its own prefix if several run against the same repos. |
 | `WORK_DIR` | `/srv/solo-runner/work` | Job work directories, one per slot, emptied after every job. |
 | `RUNNER_DIR` | `/home/runner` | Where the runner installation lives (for custom images). |
 | `GITHUB_API_URL` | `https://api.github.com` | For GitHub Enterprise Server. |
@@ -604,7 +604,7 @@ sequenceDiagram
   `RUNNER_ISOLATION=container` gives each job its own
   ([Runner isolation](#runner-isolation)).
 - **Leftover offline runners** in a repo's settings: removed automatically at
-  the next start if their name starts with `RUNNER_NAME_PREFIX`.
+  the next start if this host (its `RUNNER_NAME_PREFIX`) named them.
 
 ## Development
 
