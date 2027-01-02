@@ -387,13 +387,13 @@ costs a second or two per job. A custom `RUNNER_IMAGE` needs the runner in
 | --- | --- | --- |
 | `solo_runner_slots_max`, `_busy`, `_free` | gauge | `MAX_CONCURRENT`, runners that exist now, slots left. |
 | `solo_runner_repos_served` | gauge | Repos being polled. |
-| `solo_runner_jobs_queued{repo}` | gauge | Matching queued jobs in the last scan. While all slots are busy, no scan runs and the value is not updated. |
+| `solo_runner_jobs_queued{repo}` | gauge | Matching queued jobs in the last scan, also while all slots are busy. |
 | `solo_runner_last_scan_timestamp_seconds` | gauge | Last scan in which every repo answered. |
 | `solo_runner_runners_started_total{repo}` | counter | Just-in-time runners registered. |
 | `solo_runner_jobs_started_total{repo}` | counter | Jobs a runner picked up. |
 | `solo_runner_jobs_finished_total{repo}` | counter | Jobs whose runner exited after running them (success or failure of the job itself is not known to solo-runner). |
 | `solo_runner_runners_idle_total{repo}` | counter | Runners removed after `IDLE_TIMEOUT` without a job. |
-| `solo_runner_runner_errors_total{repo}` | counter | Runners that failed to register or start. |
+| `solo_runner_runner_errors_total{repo}` | counter | Runners that failed to register or start, or ended without taking a job. |
 | `solo_runner_job_wait_seconds` | histogram | Time from a job being queued to a runner being started for it. |
 | `solo_runner_github_requests_total{status}` | counter | API requests by HTTP status (`304` = cached, free) or `network`. |
 | `solo_runner_github_errors_total{status}` | counter | Failed API requests (status 400 and above, or `network`). |
@@ -584,6 +584,11 @@ sequenceDiagram
   `max_concurrent` from the config file, or has its own `labels` there.
 - **`HTTP 401` / `403`**: the token expired or lacks a permission. `403` with
   "rate limit": raise `POLL_INTERVAL`.
+- **`N failed runners in a row, next try in ...`**: runners for this repo cannot
+  register (see the error above it, often a missing *Administration: Read and
+  write*) or end before they take a job. The pause starts at 30 seconds and
+  doubles up to 15 minutes; other repos are not affected. `GitHub refuses this
+  runner version as too old`: update the image.
 - **`no job after 300s, stopping runner`**: the job was cancelled, or another
   runner took it. Harmless.
 - **`Permission denied` under `/srv/solo-runner/work`**: the directory on the

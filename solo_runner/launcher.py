@@ -56,6 +56,7 @@ def runner_env(config, base) -> dict:
     env.pop("ACTIONS_RUNNER_PRINT_LOG_TO_STDOUT", None)
     if config.runner_trace:
         env["ACTIONS_RUNNER_PRINT_LOG_TO_STDOUT"] = "1"
+    env["ACTIONS_RUNNER_RETURN_VERSION_DEPRECATED_EXIT_CODE"] = "1"  # see VERSION_DEPRECATED in dispatcher.py
     if os.geteuid() == 0:
         env["RUNNER_ALLOW_RUNASROOT"] = "1"
     return env
@@ -376,6 +377,8 @@ class ContainerLauncher:
             "max-size=10m",
             "--env",
             f"ACTIONS_RUNNER_PRINT_LOG_TO_STDOUT={trace}",
+            "--env",
+            "ACTIONS_RUNNER_RETURN_VERSION_DEPRECATED_EXIT_CODE=1",
         ]
         if os.environ.get("TZ"):
             args += ["--env", f"TZ={os.environ['TZ']}"]

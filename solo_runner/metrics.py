@@ -28,7 +28,7 @@ DEFINITIONS = {
     "solo_runner_jobs_started_total": ("counter", "Jobs a runner picked up, per repo."),
     "solo_runner_jobs_finished_total": ("counter", "Jobs whose runner exited after running them, per repo."),
     "solo_runner_runners_idle_total": ("counter", "Runners removed because no job came within IDLE_TIMEOUT, per repo."),
-    "solo_runner_runner_errors_total": ("counter", "Runners that failed to register or start, per repo."),
+    "solo_runner_runner_errors_total": ("counter", "Runners that failed, or ended without taking a job, per repo."),
     "solo_runner_job_wait_seconds": ("histogram", "Time from a job being queued to a runner being started for it."),
     "solo_runner_github_requests_total": ("counter", "GitHub API requests, by HTTP status (304 = served from cache)."),
     "solo_runner_github_errors_total": (

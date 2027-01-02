@@ -48,6 +48,13 @@ _JOB_RESULT = re.compile(r"Job (.+?) completed with result: (\w+)")
 # Finished runners the web UI lists, and recent runner errors it shows.
 HISTORY_SIZE = 100
 ERRORS_KEPT = 20
+# After a runner failed, its repo waits this long for the next one; doubled with
+# every further failure in a row, up to the maximum.
+RETRY_FIRST = 30
+RETRY_MAX = 900
+# Runner.Listener's exit code when GitHub refuses it for its age
+# (ACTIONS_RUNNER_RETURN_VERSION_DEPRECATED_EXIT_CODE, see launcher.py).
+VERSION_DEPRECATED = 7
 
 
 def job_matches(job_labels, config: Config, repo: str = None) -> bool:
@@ -137,6 +144,12 @@ def describe(err: BaseException) -> str:
     return f"{type(err).__name__}: {err}"
 
 
+def is_gone(err: GitHubError) -> bool:
+    """True if an answer means the repo is not ours to serve (any more): deleted,
+    or taken from the token. Rate limits are a 403 too, but say nothing about the repo."""
+    return err.status == 404 or (err.status == 403 and "rate limit" not in str(err).lower())
+
+
 def queued_seconds(created_at: str, now: float) -> float | None:
     """Seconds since GitHub's created_at ("2026-11-17T10:00:00Z"), None if unreadable."""
     try:
@@ -221,6 +234,7 @@ class Dispatcher:
         # for the rest of POLL_INTERVAL.
         self._wake = threading.Event()
         self._last_beat = 0.0
+        self._failures = {}  # repo -> (failed runners in a row, no new one before this monotonic time)
         self._queued = {}  # repo -> matching queued jobs in the last scan
         self._mismatch_logged = set()  # ids of queued jobs already logged as not matching
         self.scan_timeout = SCAN_TIMEOUT
@@ -241,12 +255,22 @@ class Dispatcher:
     def refresh_repos(self, force: bool = False) -> None:
         if not force and time.monotonic() < self._next_discovery:
             return
+        incomplete = False
         if self.config.repos:
             found = []
+            served = {repo.lower(): repo for repo in self.repos}
             for name in self.config.repos:
                 try:
                     info = self.github.repo(name)
                 except GitHubError as err:
+                    incomplete = True
+                    if name.lower() in served and not is_gone(err):
+                        # A 502 says nothing about the repo. Dropping it would
+                        # leave its jobs waiting until the next discovery, and
+                        # in scale set mode delete its scale set.
+                        log(f"{name}: cannot read repo, still served: {err}")
+                        found.append((served[name.lower()], True, False))
+                        continue
                     log(f"{name}: cannot read repo, skipped: {err}")
                     continue
                 found.append((info["full_name"], bool(info.get("private")), bool(info.get("archived"))))
@@ -261,7 +285,17 @@ class Dispatcher:
                 if not any(entry.matches(repo) for repo in repos):
                     log(f"{self.config.config_file}: '{entry.pattern}' matches no served repo")
         self.repos = repos
-        self._next_discovery = time.monotonic() + self.config.discovery_interval
+        # After a failed answer, ask again soon.
+        interval = self.config.poll_interval if incomplete else self.config.discovery_interval
+        self._next_discovery = time.monotonic() + interval
+
+    def rediscover(self) -> None:
+        """refresh_repos() for the main loop: a failure keeps the repos known so far."""
+        try:
+            self.refresh_repos()
+        except (GitHubError, OSError) as err:
+            log(f"cannot list repos, keeping the {len(self.repos)} known ones: {describe(err)}")
+            self._next_discovery = time.monotonic() + self.config.poll_interval
 
     def _log_public_skipped(self, public: set) -> None:
         # A fine-grained token can always read every public repo, whatever
@@ -455,12 +489,36 @@ class Dispatcher:
             slot.outcome = "error"
             self.runner_errors.append((time.time(), slot.repo, describe(err)))
         finally:
+            self._note_result(slot)
             with self._lock:
                 self._slots.pop(slot.index, None)
             self.history.append(
                 dict(slot.info(), finished_at=time.time(), outcome=slot.outcome or slot.result or "finished")
             )
             self._wake.set()
+
+    def _note_result(self, slot: Slot) -> None:
+        """Count failed runners in a row per repo; a job that started resets it.
+
+        A freed slot wakes the main loop at once, so without a pause a missing
+        permission or an outdated runner was retried without end, several
+        times a minute, each time with requests that count against the rate limit.
+        """
+        with self._lock:
+            if slot.got_job.is_set():
+                self._failures.pop(slot.repo, None)
+                return
+            if slot.outcome != "error":
+                return
+            count = self._failures.get(slot.repo, (0, 0.0))[0] + 1
+            wait = min(RETRY_FIRST * 2 ** min(count - 1, 10), RETRY_MAX)
+            self._failures[slot.repo] = (count, time.monotonic() + wait)
+        log(f"{slot.repo}: {count} failed runners in a row, next try in {wait}s at the earliest")
+
+    def held_back(self, repo: str) -> bool:
+        """True while repo gets no runner because its last one failed."""
+        with self._lock:
+            return time.monotonic() < self._failures.get(repo, (0, 0.0))[1]
 
     def register_runner(self, slot: Slot, work: str) -> dict:
         """A JIT config for slot: {"runner": {"id": ...}, "encoded_jit_config": ...}."""
@@ -513,6 +571,11 @@ class Dispatcher:
             reader.join(timeout=5)
             if slot.got_job.is_set():
                 self.metrics.inc("solo_runner_jobs_finished_total", repo=slot.repo)
+            elif not slot.outcome:
+                code = slot.process.poll()
+                if code == VERSION_DEPRECATED:
+                    raise RuntimeError("GitHub refuses this runner version as too old; update the image")
+                raise RuntimeError(f"it ended (exit code {code}) without taking a job")
         finally:
             # A runner that ran its job is gone already; one that never got a
             # job would stay listed as offline until GitHub removes it a day later.
@@ -610,15 +673,17 @@ class Dispatcher:
 
     def tick(self) -> None:
         """One round: start runners for the oldest matching jobs while slots are free."""
-        self.refresh_repos()
-        free = self.config.max_concurrent - self.active()
-        if free <= 0:
-            # All slots busy: nothing to start, but the dispatcher is alive.
-            self.heartbeat()
-            return
+        self.rediscover()
+        # Also while all slots are busy: otherwise a long job would stop the
+        # heartbeat's check of the token, and the queue and the time of the
+        # last scan that the metrics and the web UI show would be out of date.
         jobs, ok = self.scan()
         if ok:
             self.heartbeat()
+        free = self.config.max_concurrent - self.active()
+        if free <= 0:
+            return
+        jobs = [job for job in jobs if not self.held_back(job["repo"])]
         picked = pick_jobs(jobs, self.idle_per_repo(), free, self.room_per_repo())
         now = time.time()
         for job in picked:
