@@ -3,16 +3,15 @@
 import calendar
 import http.client
 import json
-import os
 import threading
 import time
 import urllib.error
 import urllib.request
 
-from . import __version__
+from . import running_version
 from .appauth import app_jwt
 
-USER_AGENT = f"solo-runner/{os.environ.get('SOLO_RUNNER_VERSION') or __version__}"
+USER_AGENT = f"solo-runner/{running_version()}"
 
 
 # Run states whose runs can hold a job that is queued for a runner.
@@ -23,6 +22,19 @@ class GitHubError(RuntimeError):
     def __init__(self, message: str, status: int = 0):
         super().__init__(message)
         self.status = status
+
+
+def parse_expiration(value: str):
+    """Unix time of GitHub's token expiration header ("2026-12-31 00:00:00 UTC"), or None."""
+    value = (value or "").strip()
+    for fmt in ("%Y-%m-%d %H:%M:%S UTC", "%Y-%m-%d %H:%M:%S %z"):
+        try:
+            parsed = time.strptime(value, fmt)
+        except ValueError:
+            continue
+        offset = (parsed.tm_gmtoff or 0) if fmt.endswith("%z") else 0
+        return calendar.timegm(parsed) - offset
+    return None
 
 
 class TokenAuth:

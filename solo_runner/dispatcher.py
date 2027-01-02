@@ -27,7 +27,7 @@ import urllib.error
 import urllib.request
 
 from .config import Config
-from .github import AppAuth, GitHub, GitHubError, TokenAuth
+from .github import AppAuth, GitHub, GitHubError, TokenAuth, parse_expiration
 from .launcher import (  # noqa: F401 - clear_dir, prepare_runner_copy, runner_env: re-exported
     clear_dir,
     make_launcher,
@@ -512,6 +512,8 @@ class Dispatcher:
                 slot.process.wait()
             reader.join(timeout=5)
             if slot.got_job.is_set():
+                self.metrics.inc("solo_runner_job_results_total", repo=slot.repo, result=slot.result or "unknown")
+                self.metrics.observe("solo_runner_job_duration_seconds", time.time() - slot.job_started_at)
                 self.metrics.inc("solo_runner_jobs_finished_total", repo=slot.repo)
         finally:
             # A runner that ran its job is gone already; one that never got a
@@ -536,6 +538,9 @@ class Dispatcher:
             ("solo_runner_slots_free", {}, max(0, self.config.max_concurrent - busy)),
             ("solo_runner_repos_served", {}, len(self.repos)),
         ]
+        expires = parse_expiration(getattr(self.github, "token_expiration", ""))
+        if expires is not None:
+            result.append(("solo_runner_token_expiration_timestamp_seconds", {}, expires))
         queued = self._queued
         result.extend(("solo_runner_jobs_queued", {"repo": repo}, queued.get(repo, 0)) for repo in self.repos)
         return result

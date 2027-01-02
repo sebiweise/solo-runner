@@ -101,8 +101,8 @@ you trust before you start.
   dispatcher answers `GET /metrics` without authentication. Jobs run in the same
   container (unless `RUNNER_ISOLATION=container`), so any job can read it on
   `localhost`, and so can anything that reaches the published port. It contains the names of all served repos, how
-  many jobs each one ran and is waiting for, and API error counts; no tokens,
-  job names or logs. Publish the port on `127.0.0.1` or a private network only
+  many jobs each one ran and is waiting for, their results, when the token
+  expires, and API error counts; no tokens, job names or logs. Publish the port on `127.0.0.1` or a private network only
   (`127.0.0.1:9464:9464`), and leave `METRICS_PORT` unset if one repo must not
   learn the names of the others.
 - **The web UI has no login and is readable by every job.** With
@@ -391,19 +391,24 @@ costs a second or two per job. A custom `RUNNER_IMAGE` needs the runner in
 | `solo_runner_last_scan_timestamp_seconds` | gauge | Last scan in which every repo answered. |
 | `solo_runner_runners_started_total{repo}` | counter | Just-in-time runners registered. |
 | `solo_runner_jobs_started_total{repo}` | counter | Jobs a runner picked up. |
-| `solo_runner_jobs_finished_total{repo}` | counter | Jobs whose runner exited after running them (success or failure of the job itself is not known to solo-runner). |
+| `solo_runner_jobs_finished_total{repo}` | counter | Jobs whose runner exited after running them, whatever their result. |
+| `solo_runner_job_results_total{repo,result}` | counter | The same jobs by result: `succeeded`, `failed`, `canceled`, or `unknown` if the runner printed none. |
+| `solo_runner_job_duration_seconds` | histogram | Time from a runner starting its job to the runner's exit. |
 | `solo_runner_runners_idle_total{repo}` | counter | Runners removed after `IDLE_TIMEOUT` without a job. |
 | `solo_runner_runner_errors_total{repo}` | counter | Runners that failed to register or start. |
 | `solo_runner_job_wait_seconds` | histogram | Time from a job being queued to a runner being started for it. |
 | `solo_runner_github_requests_total{status}` | counter | API requests by HTTP status (`304` = cached, free) or `network`. |
 | `solo_runner_github_errors_total{status}` | counter | Failed API requests (status 400 and above, or `network`). |
 | `solo_runner_github_rate_limit_remaining` | gauge | `X-RateLimit-Remaining` of the last answer. |
+| `solo_runner_token_expiration_timestamp_seconds` | gauge | When the PAT expires. Missing for a GitHub App and for tokens without an expiry date. |
 | `solo_runner_info{version}` | gauge | Always 1. |
 
 Example alerts: `time() - solo_runner_last_scan_timestamp_seconds > 600`
 (dispatcher stuck or token rejected), `rate(solo_runner_github_errors_total[15m]) > 0`,
 `histogram_quantile(0.9, rate(solo_runner_job_wait_seconds_bucket[1h])) > 1800`
-(jobs wait long: raise `MAX_CONCURRENT`).
+(jobs wait long: raise `MAX_CONCURRENT`),
+`solo_runner_token_expiration_timestamp_seconds - time() < 14 * 86400`
+(create a new token).
 
 ## Web UI
 
