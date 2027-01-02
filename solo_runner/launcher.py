@@ -35,6 +35,8 @@ POLL_EVERY = 2.0
 # docker CLI calls that do not stream; `run` may pull the image first.
 DOCKER_TIMEOUT = 60
 RUN_TIMEOUT = 600
+# Deleting a work directory with sudo; node_modules and the like are large.
+REMOVE_TIMEOUT = 300
 # Where actions/setup-* install in the image (AGENT_TOOLSDIRECTORY in the Dockerfile).
 TOOLCACHE = "/opt/hostedtoolcache"
 _TIMESTAMP = re.compile(r"^(\d{4}-\d\d-\d\dT\d\d:\d\d:\d\d)(?:\.(\d{1,9}))?Z$")
@@ -59,16 +61,53 @@ def runner_env(config, base) -> dict:
     return env
 
 
-def clear_dir(path: str) -> None:
-    """Empty path (create it if missing), keeping the directory itself."""
+def _make_writable(path: str) -> None:
+    """Give the owner access to every directory below path (Go's module cache is read-only)."""
+    with contextlib.suppress(OSError):
+        os.chmod(path, 0o700)
+    for folder, dirs, _files in os.walk(path):  # does not follow symbolic links
+        for name in dirs:
+            full = os.path.join(folder, name)
+            if not os.path.islink(full):
+                with contextlib.suppress(OSError):
+                    os.chmod(full, 0o700)
+
+
+def _sudo_remove(paths: list, run) -> None:
+    sudo = shutil.which("sudo")
+    if sudo is None or os.geteuid() == 0:
+        return
+    with contextlib.suppress(OSError, subprocess.TimeoutExpired):
+        run([sudo, "-n", "rm", "-rf", "--", *paths], capture_output=True, timeout=REMOVE_TIMEOUT)
+
+
+def clear_dir(path: str, run=subprocess.run) -> bool:
+    """Empty path (create it if missing), keeping the directory itself. False if something is left.
+
+    What the runner user may not delete would be there for the next job, maybe
+    one of another repo: files of root, which every `docker run -v "$PWD:..."`
+    without --user and every `sudo` in a job leaves behind, and read-only
+    directories. The runner image lets its user run sudo without a password,
+    as GitHub-hosted runners do, so that is what removes them.
+    """
     os.makedirs(path, exist_ok=True)
     for entry in os.listdir(path):
         full = os.path.join(path, entry)
         if os.path.isdir(full) and not os.path.islink(full):
             shutil.rmtree(full, ignore_errors=True)
+            if os.path.isdir(full):
+                _make_writable(full)
+                shutil.rmtree(full, ignore_errors=True)
         else:
             with contextlib.suppress(OSError):
                 os.remove(full)
+    left = [os.path.join(path, entry) for entry in os.listdir(path)]
+    if left:
+        _sudo_remove(left, run)
+        left = os.listdir(path)
+    if left:
+        log(f"could not empty {path}: {len(left)} entries left, which the next job in this slot can read")
+    return not left
 
 
 def _link_or_copy(src, dst):

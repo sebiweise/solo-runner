@@ -588,6 +588,10 @@ sequenceDiagram
   runner took it. Harmless.
 - **`Permission denied` under `/srv/solo-runner/work`**: the directory on the
   host must belong to uid 1001.
+- **`could not empty /srv/solo-runner/work/slot-N`**: a job left files of root
+  there (`docker run -v "$PWD:..."` without `--user`, `sudo`), and the image has
+  no `sudo` to delete them. Delete them on the host, and install `sudo` in a
+  custom image.
 - **`permission denied ... docker.sock`**: `group_add` must be the host's
   docker group id.
 - **`Could not get lock /var/lib/apt/lists/lock`** with `MAX_CONCURRENT`
