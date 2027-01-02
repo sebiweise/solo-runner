@@ -43,6 +43,11 @@ SCAN_TIMEOUT = 120
 # The main loop must finish a round at least this often (or 10 POLL_INTERVALs,
 # if longer); otherwise the watchdog ends the process so Docker restarts it.
 STALL_AFTER = 600
+# Seconds a runner gets to end by itself before it is killed. While
+# solo-runner stops, less: Docker kills the container after stop_grace_period
+# (30 s in compose.yaml), and the runner must be unregistered before that.
+END_TIMEOUT = 30
+END_TIMEOUT_STOPPING = 15
 # What run.sh prints when a job ends ("Job build completed with result: Succeeded").
 _JOB_RESULT = re.compile(r"Job (.+?) completed with result: (\w+)")
 # Finished runners the web UI lists, and recent runner errors it shows.
@@ -504,9 +509,10 @@ class Dispatcher:
                     break
                 if self._stopping.wait(1):
                     slot.outcome = "stopped"
+                    slot.process.terminate()
                     break
             try:
-                slot.process.wait(timeout=30)
+                slot.process.wait(timeout=END_TIMEOUT_STOPPING if self._stopping.is_set() else END_TIMEOUT)
             except subprocess.TimeoutExpired:
                 slot.process.kill()
                 slot.process.wait()
@@ -572,16 +578,18 @@ class Dispatcher:
 
     # --- main loop --------------------------------------------------------
 
-    def stop(self, signum=None, _frame=None) -> None:
+    def on_signal(self, signum, _frame) -> None:
+        # A signal handler runs on the main thread between two instructions,
+        # maybe while that thread holds the lock of the log or of an Event.
+        # Taking the same lock here would hang for good, so another thread does it.
+        threading.Thread(target=self.stop, args=(signum,), name="stop", daemon=True).start()
+
+    def stop(self, signum=None) -> None:
+        """Ask the main loop and every slot to end; each slot stops its own runner."""
         if signum is not None:
             log(f"caught signal {signum}, stopping")
         self._stopping.set()
         self._wake.set()
-        with self._lock:
-            slots = list(self._slots.values())
-        for slot in slots:
-            if slot.process is not None and slot.process.poll() is None:
-                slot.process.terminate()
 
     # --- watchdog ---------------------------------------------------------
 
@@ -631,8 +639,8 @@ class Dispatcher:
             self.start(job)
 
     def run(self) -> None:
-        signal.signal(signal.SIGTERM, self.stop)
-        signal.signal(signal.SIGINT, self.stop)
+        signal.signal(signal.SIGTERM, self.on_signal)
+        signal.signal(signal.SIGINT, self.on_signal)
         cfg = self.config
         log(
             f"solo-runner starting: max {cfg.max_concurrent} concurrent, labels {','.join(cfg.runner_labels)},"

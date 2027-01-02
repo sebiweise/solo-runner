@@ -20,6 +20,7 @@ import contextlib
 import os
 import re
 import shutil
+import signal
 import subprocess
 import threading
 import time
@@ -108,10 +109,47 @@ def prepare_runner_copy(runner_dir: str, target: str) -> None:
 # --- process isolation --------------------------------------------------------
 
 
+def _session_pids(session: int) -> list:
+    """The processes of a session (setsid), from /proc; [] where there is no /proc."""
+    pids = []
+    with contextlib.suppress(OSError):
+        for entry in os.listdir("/proc"):
+            if entry.isdigit():
+                with contextlib.suppress(OSError):  # ended meanwhile
+                    if os.getsid(int(entry)) == session:
+                        pids.append(int(entry))
+    return pids
+
+
+class RunnerProcess(subprocess.Popen):
+    """run.sh in a session of its own, so everything it started can be found and ended.
+
+    run.sh starts run-helper.sh, which starts Runner.Listener, which starts the
+    worker and the job's steps. A signal to run.sh alone leaves the others
+    running.
+    """
+
+    def __init__(self, *args, **kwargs):
+        super().__init__(*args, start_new_session=True, **kwargs)
+
+    def kill(self) -> None:
+        self.sweep()
+        super().kill()
+
+    def sweep(self) -> int:
+        """SIGKILL what is left of the session; how many processes that were."""
+        pids = _session_pids(self.pid)
+        for pid in pids:
+            # Gone meanwhile, or started with sudo by a job step.
+            with contextlib.suppress(ProcessLookupError, PermissionError):
+                os.kill(pid, signal.SIGKILL)
+        return len(pids)
+
+
 class ProcessLauncher:
     isolation = "process"
 
-    def __init__(self, config, popen=subprocess.Popen):
+    def __init__(self, config, popen=RunnerProcess):
         self.config = config
         self._popen = popen
 
@@ -128,16 +166,25 @@ class ProcessLauncher:
         prepare_runner_copy(self.config.runner_dir, self._copy(slot))
 
     def start(self, slot, jit_config: str):
+        env = runner_env(self.config, os.environ)
+        # Without this, run.sh has no signal handler: SIGTERM ends the shell and
+        # leaves Runner.Listener running, which can still take a job. With it,
+        # run.sh passes the signal on and waits for the listener.
+        env["RUNNER_MANUALLY_TRAP_SIG"] = "1"
         return self._popen(
             ["./run.sh", "--jitconfig", jit_config],
             cwd=self._copy(slot),
             stdout=subprocess.PIPE,
             stderr=subprocess.STDOUT,
             text=True,
-            env=runner_env(self.config, os.environ),
+            env=env,
         )
 
     def cleanup(self, slot) -> None:
+        # Background processes a job left behind would go on running next to
+        # the following jobs, in directories that are deleted here.
+        if isinstance(slot.process, RunnerProcess) and slot.process.sweep():
+            log(f"{slot.repo}: ended processes the job left behind", slot=slot.index)
         clear_dir(self.work_folder(slot))
         shutil.rmtree(self._copy(slot), ignore_errors=True)
 
